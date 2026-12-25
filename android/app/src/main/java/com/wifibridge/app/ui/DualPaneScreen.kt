@@ -29,6 +29,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -202,31 +204,20 @@ fun DualPaneScreen(
             TransferStrip()
         }
 
-        // 选中时从顶部浮出，浮在列表之上，不挤压布局
-        val activePane = AppStore.pane(AppStore.active)
-        val selCount = activePane.selected.size
-        val allSelected = activePane.entries.isNotEmpty() && selCount == activePane.entries.size
-        if (selCount > 0) {
-            SelectionCard(
-                count = selCount,
-                allSelected = allSelected,
-                onToggleAll = {
-                    val s = AppStore.active
-                    if (allSelected) AppStore.setSelection(s, emptySet())
-                    else AppStore.selectAll(s)
-                },
-                onDone = { AppStore.setSelection(AppStore.active, emptySet()) },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 58.dp, start = 10.dp, end = 10.dp),
-            )
-        }
-
-        // 可拖动的悬浮球：复制 / 移动到另一栏
+        // 可拖动的工具球
         TransferBall(
             Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 14.dp, bottom = 92.dp)
+                .padding(end = 14.dp, bottom = 92.dp),
+            onDelete = { deleteSide = AppStore.active },
+            onRename = {
+                val p = AppStore.pane(AppStore.active)
+                val first = p.entries.firstOrNull { it.path in p.selected }
+                if (first != null) {
+                    renameText = first.name
+                    renameTarget = AppStore.active to first
+                }
+            },
         )
         }
     }
@@ -909,34 +900,6 @@ private fun timeText(ms: Long?): String {
         .format(java.util.Date(ms))
 }
 
-/** 选中文件后浮出的顶部卡片 */
-@Composable
-private fun SelectionCard(
-    count: Int,
-    allSelected: Boolean,
-    onToggleAll: () -> Unit,
-    onDone: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 4.dp,
-    ) {
-        Row(
-            Modifier.padding(start = 14.dp, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("已选 $count 项", fontSize = 12.sp, modifier = Modifier.weight(1f))
-            TextButton(onClick = onToggleAll) {
-                Text(if (allSelected) "取消全选" else "全选", fontSize = 12.sp)
-            }
-            TextButton(onClick = onDone) { Text("完成", fontSize = 12.sp) }
-        }
-    }
-}
-
 /** 发现新版本时弹窗提示，不再常驻底部挡内容 */
 @Composable
 private fun UpdateDialog() {
@@ -1017,7 +980,11 @@ private fun RoundAction(icon: ImageVector, label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun TransferBall(modifier: Modifier = Modifier) {
+private fun TransferBall(
+    modifier: Modifier = Modifier,
+    onDelete: () -> Unit = {},
+    onRename: () -> Unit = {},
+) {
     // 从上次停的位置继续
     var offset by remember {
         mutableStateOf(
@@ -1062,20 +1029,8 @@ private fun TransferBall(modifier: Modifier = Modifier) {
                                     change.consume()
                                 }
                             } else {
-                                // 必须在这里实时读状态：pointerInput(Unit) 的闭包
-                                // 只在首次组合时创建，捕获的 hasSel 会一直是初始值 false，
-                                // 导致点了永远不响应
-                                val sel = AppStore.pane(AppStore.active).selected
-                                if (moved <= slop && sel.isNotEmpty()) {
-                                    val cross = AppStore.pane(Side.LEFT).kind !=
-                                        AppStore.pane(Side.RIGHT).kind
-                                    if (cross) {
-                                        // 跨设备只可能是复制，直接执行
-                                        AppStore.copyToOther(AppStore.active)
-                                    } else {
-                                        expanded = !expanded
-                                    }
-                                }
+                                // 轻点：展开/收起工具组（不看选择状态，全选也能直接用）
+                                if (moved <= slop) expanded = !expanded
                                 AppStore.saveBall(offset.x, offset.y)
                                 change.consume()
                                 break
@@ -1086,50 +1041,48 @@ private fun TransferBall(modifier: Modifier = Modifier) {
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                Icons.Filled.DriveFileMove,
-                contentDescription = "传输",
+                Icons.Filled.Build,
+                contentDescription = "工具",
                 tint = if (hasSel) MaterialTheme.colorScheme.onPrimary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp),
             )
         }
-        // 同设备内才需要区分复制/移动：两个小钮从球里向上长出来
-        // 三者同处一个 Box，拖动球时相对位置保持不变，会一起移动
+        // 工具钮从球里向上依次长出，离球由近到远
         if (progress > 0.01f) {
             val rise = progress
             val scale = 0.45f + 0.55f * progress
+            val active = AppStore.active
+            val sel = AppStore.pane(active).selected
 
-            // 复制：离球最远
-            Box(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .offset(y = (-104).dp * rise)
-                    .graphicsLayer {
-                        alpha = progress
-                        scaleX = scale
-                        scaleY = scale
-                    },
-            ) {
-                RoundAction(Icons.Filled.ContentCopy, "复制") {
-                    expanded = false
-                    AppStore.copyToOther(AppStore.active)
-                }
+            val actions = ArrayList<Triple<ImageVector, String, () -> Unit>>()
+            actions.add(
+                Triple(Icons.Filled.DriveFileMove, "移动") { AppStore.moveToOther(active) }
+            )
+            actions.add(
+                Triple(Icons.Filled.ContentCopy, "复制") { AppStore.copyToOther(active) }
+            )
+            actions.add(Triple(Icons.Filled.Delete, "删除") { onDelete() })
+            if (sel.size == 1) {
+                actions.add(Triple(Icons.Filled.Edit, "重命名") { onRename() })
             }
+            actions.add(Triple(Icons.Filled.Checklist, "全选") { AppStore.selectAll(active) })
 
-            // 移动：靠近球
-            Box(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .offset(y = (-54).dp * rise)
-                    .graphicsLayer {
-                        alpha = progress
-                        scaleX = scale
-                        scaleY = scale
-                    },
-            ) {
-                RoundAction(Icons.Filled.DriveFileMove, "移动") {
-                    expanded = false
-                    AppStore.moveToOther(AppStore.active)
+            actions.forEachIndexed { index, item ->
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = (-54f - 50f * index).dp * rise)
+                        .graphicsLayer {
+                            alpha = progress
+                            scaleX = scale
+                            scaleY = scale
+                        },
+                ) {
+                    RoundAction(item.first, item.second) {
+                        expanded = false
+                        item.third()
+                    }
                 }
             }
         }
