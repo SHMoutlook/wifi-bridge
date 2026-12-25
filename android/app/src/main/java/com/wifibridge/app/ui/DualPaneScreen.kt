@@ -1028,6 +1028,12 @@ private fun TransferBall(modifier: Modifier = Modifier) {
         )
     }
     var expanded by remember { mutableStateOf(false) }
+    // 展开进度：0 = 收在球里，1 = 完全升起
+    val progress by animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow),
+        label = "ballExpand",
+    )
     val hasSel = AppStore.pane(AppStore.active).selected.isNotEmpty()
     // 两栏来源不同 = 跨设备（本机 ↔ 电脑），一律直接复制
     val crossDevice = AppStore.pane(Side.LEFT).kind != AppStore.pane(Side.RIGHT).kind
@@ -1084,19 +1090,40 @@ private fun TransferBall(modifier: Modifier = Modifier) {
                 modifier = Modifier.size(20.dp),
             )
         }
-        // 同一设备内（本机↔本机）才需要区分复制还是移动，从球上方弹出两个圆钮
-        if (expanded) {
-            Column(
+        // 同设备内才需要区分复制/移动：两个小钮从球里向上长出来
+        // 三者同处一个 Box，拖动球时相对位置保持不变，会一起移动
+        if (progress > 0.01f) {
+            val rise = progress
+            val scale = 0.45f + 0.55f * progress
+
+            // 复制：离球最远
+            Box(
                 Modifier
                     .align(Alignment.TopCenter)
-                    .offset(y = (-100).dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .offset(y = (-104).dp * rise)
+                    .graphicsLayer {
+                        alpha = progress
+                        scaleX = scale
+                        scaleY = scale
+                    },
             ) {
                 RoundAction(Icons.Filled.ContentCopy, "复制") {
                     expanded = false
                     AppStore.copyToOther(AppStore.active)
                 }
+            }
+
+            // 移动：靠近球
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(y = (-54).dp * rise)
+                    .graphicsLayer {
+                        alpha = progress
+                        scaleX = scale
+                        scaleY = scale
+                    },
+            ) {
                 RoundAction(Icons.Filled.DriveFileMove, "移动") {
                     expanded = false
                     AppStore.moveToOther(AppStore.active)
