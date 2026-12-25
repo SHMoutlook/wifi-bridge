@@ -369,15 +369,6 @@ private fun FilePane(
     var swipeBase by remember(state.kind, state.path) { mutableStateOf<Set<String>>(emptySet()) }
     var swipeAdd by remember(state.kind, state.path) { mutableStateOf(true) }
 
-    // 横滑时整栏跟随手指轻微位移，松手回弹——和拉伸回弹用同一套手感参数
-    var swipeTarget by remember { mutableStateOf(0f) }
-    val swipeAnim = animateFloatAsState(
-        targetValue = swipeTarget,
-        animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow),
-        label = "swipeOffset",
-    )
-    val maxSwipePx = 64f
-
     fun startSwipe(entry: FileEntry) {
         val base = state.selected
         swipeBase = base
@@ -391,8 +382,7 @@ private fun FilePane(
         )
     }
 
-    fun moveSwipe(absY: Float, dx: Float) {
-        swipeTarget = (swipeTarget + dx * 0.45f).coerceIn(-maxSwipePx, maxSwipePx)
+    fun moveSwipe(absY: Float) {
         val anchor = swipeAnchor ?: return
         val target = rowBounds.entries
             .firstOrNull { absY >= it.value.start && absY <= it.value.endInclusive }
@@ -409,7 +399,6 @@ private fun FilePane(
 
     fun endSwipe() {
         swipeAnchor = null
-        swipeTarget = 0f
     }
 
     Column(
@@ -500,12 +489,7 @@ private fun FilePane(
                 Text("空目录", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
-            LazyColumn(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { translationX = swipeAnim.value }
-                    .elasticOverscroll()
-            ) {
+            LazyColumn(Modifier.fillMaxSize().elasticOverscroll()) {
                 items(state.entries, key = { it.path }) { entry ->
                     EntryRow(
                         entry = entry,
@@ -516,7 +500,7 @@ private fun FilePane(
                             rowBounds[entry.path] = top..bottom
                         },
                         onSwipeStart = { startSwipe(entry) },
-                        onSwipeMove = { y, dx -> moveSwipe(y, dx) },
+                        onSwipeMove = { y -> moveSwipe(y) },
                         onSwipeEnd = { endSwipe() },
                         onClick = {
                             AppStore.active = side
@@ -544,16 +528,26 @@ private fun EntryRow(
     selectMode: Boolean,
     onBounds: (top: Float, bottom: Float) -> Unit,
     onSwipeStart: () -> Unit,
-    onSwipeMove: (absY: Float, dx: Float) -> Unit,
+    onSwipeMove: (absY: Float) -> Unit,
     onSwipeEnd: () -> Unit,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
     // 用数组当可变容器，避免每次布局都触发重组
     val myTop = remember { floatArrayOf(0f) }
+
+    // 只有被拖动的那一行跟随手指位移，松手用拉伸回弹的同一套弹簧参数归位
+    var dragX by remember { mutableStateOf(0f) }
+    val rowOffset = animateFloatAsState(
+        targetValue = dragX,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow),
+        label = "rowSwipe",
+    )
+
     Row(
         Modifier
             .fillMaxWidth()
+            .graphicsLayer { translationX = rowOffset.value }
             .onGloballyPositioned {
                 val b = it.boundsInWindow()
                 myTop[0] = b.top
@@ -567,11 +561,18 @@ private fun EntryRow(
                 // 横向滑动 = 区间框选（垂直方向仍交给列表滚动，互不干扰）
                 detectHorizontalDragGestures(
                     onDragStart = { onSwipeStart() },
-                    onDragEnd = { onSwipeEnd() },
-                    onDragCancel = { onSwipeEnd() },
+                    onDragEnd = {
+                        dragX = 0f
+                        onSwipeEnd()
+                    },
+                    onDragCancel = {
+                        dragX = 0f
+                        onSwipeEnd()
+                    },
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
-                        onSwipeMove(myTop[0] + change.position.y, dragAmount)
+                        dragX = (dragX + dragAmount * 0.45f).coerceIn(-64f, 64f)
+                        onSwipeMove(myTop[0] + change.position.y)
                     },
                 )
             }

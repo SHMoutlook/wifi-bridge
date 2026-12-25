@@ -52,6 +52,29 @@ object Thumbs {
 
     fun appIconKey(pkg: String): String = "app:$pkg:$ICON_SIZE"
 
+    fun apkKey(path: String): String = "apk:$path:$ICON_SIZE"
+
+    /** 直接从 APK 文件里读应用图标（无需安装） */
+    suspend fun loadApkIcon(context: Context, path: String): ImageBitmap? = withContext(Dispatchers.IO) {
+        val key = apkKey(path)
+        cache.get(key)?.let { return@withContext it }
+        try {
+            val pm = context.packageManager
+            val info = pm.getPackageArchiveInfo(path, 0) ?: return@withContext null
+            val app = info.applicationInfo ?: return@withContext null
+            app.sourceDir = path
+            app.publicSourceDir = path
+            val bmp = app.loadIcon(pm).toBitmap(ICON_SIZE, ICON_SIZE, Bitmap.Config.ARGB_8888)
+            val image = bmp.asImageBitmap()
+            cache.put(key, image)
+            image
+        } catch (e: Exception) {
+            null
+        } catch (e: OutOfMemoryError) {
+            null
+        }
+    }
+
     suspend fun loadImage(path: String): ImageBitmap? = withContext(Dispatchers.IO) {
         val key = imageKey(path)
         cache.get(key)?.let { return@withContext it }
@@ -98,14 +121,22 @@ object Thumbs {
 /** 列表左侧图标：本地图片显示缩略图，其余显示类型图标 */
 @Composable
 fun EntryIcon(entry: FileEntry, isLocal: Boolean, size: Dp = 16.dp) {
-    val wantThumb = isLocal && !entry.isDir && FileKinds.of(entry.name) == FileKind.IMAGE
-    val key = Thumbs.imageKey(entry.path)
+    val context = LocalContext.current
+    val kind = FileKinds.of(entry.name)
+    val wantThumb = isLocal && !entry.isDir && (kind == FileKind.IMAGE || kind == FileKind.APK)
+    val key = if (kind == FileKind.APK) Thumbs.apkKey(entry.path) else Thumbs.imageKey(entry.path)
 
     var bitmap by remember(key, wantThumb) {
         mutableStateOf(if (wantThumb) Thumbs.peek(key) else null)
     }
     LaunchedEffect(key, wantThumb) {
-        if (wantThumb && bitmap == null) bitmap = Thumbs.loadImage(entry.path)
+        if (wantThumb && bitmap == null) {
+            bitmap = if (kind == FileKind.APK) {
+                Thumbs.loadApkIcon(context, entry.path)
+            } else {
+                Thumbs.loadImage(entry.path)
+            }
+        }
     }
 
     val bmp = bitmap
