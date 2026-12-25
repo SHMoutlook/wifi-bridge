@@ -31,15 +31,10 @@ class MainActivity : ComponentActivity() {
             WiFiBridgeTheme {
                 var showSettings by remember { mutableStateOf(false) }
 
-                if (AppStore.browsing) {
-                    DualPaneScreen(
-                        onDisconnect = { AppStore.disconnect() },
-                        onOpenSettings = { showSettings = true },
-                        onConnect = { AppStore.backToConnect() },
-                    )
-                } else {
-                    ConnectScreen(onSkipLocal = { AppStore.enterLocalOnly() })
-                }
+                DualPaneScreen(
+                    onDisconnect = { AppStore.disconnect() },
+                    onOpenSettings = { showSettings = true },
+                )
 
                 if (showSettings) {
                     SettingsDialog(onDismiss = { showSettings = false })

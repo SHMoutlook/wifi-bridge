@@ -68,6 +68,9 @@ object AppStore {
     /** 是否已进入文件管理界面。为 false 时显示连接页 */
     var browsing by mutableStateOf(false)
         private set
+
+    /** 连接电脑弹窗 */
+    var connectDialog by mutableStateOf(false)
     var toast by mutableStateOf<String?>(null)
 
     var left by mutableStateOf(PaneState(PaneKind.LOCAL, ""))
@@ -91,7 +94,10 @@ object AppStore {
         prefs = p
         concurrency = p.concurrency
         left = PaneState(PaneKind.LOCAL, LocalFs.primaryRoot())
+        right = PaneState(PaneKind.LOCAL, LocalFs.primaryRoot())
+        browsing = true
         refresh(Side.LEFT)
+        refresh(Side.RIGHT)
     }
 
     // ------------------------------------------------------------ 连接管理
@@ -142,11 +148,6 @@ object AppStore {
         refresh(Side.RIGHT)
     }
 
-    /** 回到连接页 */
-    fun backToConnect() {
-        browsing = false
-    }
-
     /** 不连电脑，直接用本机文件管理：左右两栏都是本机 */
     fun enterLocalOnly() {
         browsing = true
@@ -167,7 +168,8 @@ object AppStore {
 
     fun setKind(side: Side, kind: PaneKind) {
         if (kind == PaneKind.REMOTE && api == null) {
-            toast = "请先连接电脑"
+            // 还没连电脑：直接把连接弹窗推出来
+            connectDialog = true
             return
         }
         val startPath = if (kind == PaneKind.LOCAL) LocalFs.primaryRoot() else ""

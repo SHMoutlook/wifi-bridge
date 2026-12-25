@@ -100,7 +100,6 @@ fun speedText(bps: Long): String = when {
 fun DualPaneScreen(
     onDisconnect: () -> Unit,
     onOpenSettings: () -> Unit,
-    onConnect: () -> Unit,
 ) {
     val context = LocalContext.current
     var menuTarget by remember { mutableStateOf<Pair<Side, FileEntry>?>(null) }
@@ -156,9 +155,7 @@ fun DualPaneScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (AppStore.remote == null) {
-                    TextButton(onClick = onConnect) { Text("连接电脑", fontSize = 12.sp) }
-                } else {
+                if (AppStore.remote != null) {
                     TextButton(onClick = onDisconnect) { Text("断开", fontSize = 12.sp) }
                 }
                 TextButton(onClick = { AppStore.apkPicker = true }) { Text("APK", fontSize = 12.sp) }
@@ -305,6 +302,11 @@ fun DualPaneScreen(
         }
         ApkExportDialog(dest) { AppStore.apkPicker = false }
     }
+
+    // ---- 连接电脑弹窗 ----
+    if (AppStore.connectDialog) {
+        ConnectDialog { AppStore.connectDialog = false }
+    }
 }
 
 @Composable
@@ -378,7 +380,7 @@ private fun FilePane(side: Side, modifier: Modifier = Modifier) {
             )
             QuickJump(side, state)
             KindChip(
-                label = if (state.kind == PaneKind.LOCAL) "手机" else "电脑",
+                kind = state.kind,
                 onClick = {
                     AppStore.active = side
                     val target = if (state.kind == PaneKind.LOCAL) PaneKind.REMOTE else PaneKind.LOCAL
@@ -523,19 +525,51 @@ private fun QuickJump(side: Side, state: PaneState) {
     }
 }
 
+/** 手机 / 电脑 切换：用简易线框图标表示当前栏的数据来源 */
 @Composable
-private fun KindChip(label: String, onClick: () -> Unit) {
-    TextButton(
-        onClick = onClick,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-        modifier = Modifier.height(28.dp),
-    ) {
-        Text(
-            text = label,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+private fun KindChip(kind: PaneKind, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(28.dp)) {
+        val tint = MaterialTheme.colorScheme.onSurfaceVariant
+        if (kind == PaneKind.LOCAL) {
+            PhoneGlyph(Modifier.size(15.dp), tint)
+        } else {
+            PcGlyph(Modifier.size(17.dp), tint)
+        }
+    }
+}
+
+@Composable
+private fun PhoneGlyph(modifier: Modifier, tint: androidx.compose.ui.graphics.Color) {
+    androidx.compose.foundation.Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = size.minDimension * 0.10f
+        drawRoundRect(
+            color = tint,
+            topLeft = androidx.compose.ui.geometry.Offset(w * 0.27f, h * 0.04f),
+            size = androidx.compose.ui.geometry.Size(w * 0.46f, h * 0.92f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.13f),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(stroke),
         )
+        drawCircle(tint, radius = w * 0.045f, center = androidx.compose.ui.geometry.Offset(w * 0.5f, h * 0.85f))
+    }
+}
+
+@Composable
+private fun PcGlyph(modifier: Modifier, tint: androidx.compose.ui.graphics.Color) {
+    androidx.compose.foundation.Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = size.minDimension * 0.10f
+        drawRoundRect(
+            color = tint,
+            topLeft = androidx.compose.ui.geometry.Offset(w * 0.08f, h * 0.14f),
+            size = androidx.compose.ui.geometry.Size(w * 0.84f, h * 0.50f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.07f),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(stroke),
+        )
+        drawLine(tint, androidx.compose.ui.geometry.Offset(w * 0.5f, h * 0.64f), androidx.compose.ui.geometry.Offset(w * 0.5f, h * 0.80f), stroke)
+        drawLine(tint, androidx.compose.ui.geometry.Offset(w * 0.26f, h * 0.83f), androidx.compose.ui.geometry.Offset(w * 0.74f, h * 0.83f), stroke)
     }
 }
 

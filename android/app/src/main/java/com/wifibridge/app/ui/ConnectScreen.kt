@@ -56,7 +56,7 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 @Composable
-fun ConnectScreen(onSkipLocal: () -> Unit) {
+fun ConnectScreen(onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -66,6 +66,11 @@ fun ConnectScreen(onSkipLocal: () -> Unit) {
     var port by remember { mutableStateOf(AppStore.prefs.lastPort.toString()) }
     var token by remember { mutableStateOf(AppStore.prefs.lastToken) }
     var showManual by remember { mutableStateOf(true) }
+
+    // 连上之后自动关掉弹窗
+    androidx.compose.runtime.LaunchedEffect(AppStore.remote) {
+        if (AppStore.remote != null) onClose()
+    }
 
     fun connectTo(h: String, p: Int, t: String) {
         AppStore.connect(
@@ -89,8 +94,16 @@ fun ConnectScreen(onSkipLocal: () -> Unit) {
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp)
         ) {
-            Spacer(Modifier.height(24.dp))
-            Text("局域网文件桥", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "局域网文件桥",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onClose) { Text("关闭", fontSize = 12.sp) }
+            }
             Text(
                 "手机与电脑在同一 WiFi 下直连互传",
                 fontSize = 13.sp,
@@ -98,14 +111,7 @@ fun ConnectScreen(onSkipLocal: () -> Unit) {
                 modifier = Modifier.padding(top = 4.dp),
             )
 
-            TextButton(
-                onClick = onSkipLocal,
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-            ) {
-                Text("不连电脑，只管理本机文件 →", fontSize = 12.sp)
-            }
-
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
 
             Button(
                 onClick = {
@@ -349,6 +355,25 @@ private fun ReverseShareCard() {
                     }) { Text("停止共享", fontSize = 12.sp) }
                 }
             }
+        }
+    }
+}
+
+/** 连接电脑弹窗：在双栏里点「电脑」图标时弹出 */
+@Composable
+fun ConnectDialog(onDismiss: () -> Unit) {
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(12.dp),
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.background,
+        ) {
+            ConnectScreen(onClose = onDismiss)
         }
     }
 }
