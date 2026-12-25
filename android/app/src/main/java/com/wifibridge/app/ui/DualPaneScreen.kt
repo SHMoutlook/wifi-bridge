@@ -1035,8 +1035,6 @@ private fun TransferBall(modifier: Modifier = Modifier) {
         label = "ballExpand",
     )
     val hasSel = AppStore.pane(AppStore.active).selected.isNotEmpty()
-    // 两栏来源不同 = 跨设备（本机 ↔ 电脑），一律直接复制
-    val crossDevice = AppStore.pane(Side.LEFT).kind != AppStore.pane(Side.RIGHT).kind
 
     Box(modifier.offset { IntOffset(offset.x.roundToInt(), offset.y.roundToInt()) }) {
         Box(
@@ -1048,9 +1046,8 @@ private fun TransferBall(modifier: Modifier = Modifier) {
                     else MaterialTheme.colorScheme.surfaceVariant
                 )
                 .pointerInput(Unit) {
-                    // 自己处理手势：轻点=弹菜单，拖动=移动位置。
-                    // 不能用 detectDragGestures，它只在真的拖起来之后才回调，
-                    // 纯轻点不会有 onDragEnd，导致点了没反应。
+                    // 轻点=展开/收起，拖动=移动位置
+                    val slop = viewConfiguration.touchSlop
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         var moved = 0f
@@ -1060,17 +1057,23 @@ private fun TransferBall(modifier: Modifier = Modifier) {
                             if (change.pressed) {
                                 val delta = change.positionChange()
                                 moved += delta.getDistance()
-                                if (moved > 12f) {
+                                if (moved > slop) {
                                     offset += delta
                                     change.consume()
                                 }
                             } else {
-                                if (moved <= 12f) {
-                                    if (crossDevice) {
+                                // 必须在这里实时读状态：pointerInput(Unit) 的闭包
+                                // 只在首次组合时创建，捕获的 hasSel 会一直是初始值 false，
+                                // 导致点了永远不响应
+                                val sel = AppStore.pane(AppStore.active).selected
+                                if (moved <= slop && sel.isNotEmpty()) {
+                                    val cross = AppStore.pane(Side.LEFT).kind !=
+                                        AppStore.pane(Side.RIGHT).kind
+                                    if (cross) {
                                         // 跨设备只可能是复制，直接执行
-                                        if (hasSel) AppStore.copyToOther(AppStore.active)
+                                        AppStore.copyToOther(AppStore.active)
                                     } else {
-                                        expanded = hasSel && !expanded
+                                        expanded = !expanded
                                     }
                                 }
                                 AppStore.saveBall(offset.x, offset.y)
