@@ -121,6 +121,12 @@ object UpdateChecker {
                 }
             }
         }
+        // 校验完整性：断网或代理截断时会得到半个包，直接装会失败
+        if (info.size > 0 && target.length() != info.size) {
+            val got = target.length()
+            target.delete()
+            throw IOException("下载不完整（$got/${info.size} 字节），请重试")
+        }
         target
     }
 
