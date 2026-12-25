@@ -996,6 +996,26 @@ private fun UpdateDialog() {
 }
 
 /** 可拖到任意位置的悬浮球：复制 / 移动到另一栏 */
+/** 悬浮球上方的小圆钮 */
+@Composable
+private fun RoundAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surface)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
 @Composable
 private fun TransferBall(modifier: Modifier = Modifier) {
     // 从上次停的位置继续
@@ -1007,8 +1027,10 @@ private fun TransferBall(modifier: Modifier = Modifier) {
             )
         )
     }
-    var menu by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(false) }
     val hasSel = AppStore.pane(AppStore.active).selected.isNotEmpty()
+    // 两栏来源不同 = 跨设备（本机 ↔ 电脑），一律直接复制
+    val crossDevice = AppStore.pane(Side.LEFT).kind != AppStore.pane(Side.RIGHT).kind
 
     Box(modifier.offset { IntOffset(offset.x.roundToInt(), offset.y.roundToInt()) }) {
         Box(
@@ -1037,7 +1059,14 @@ private fun TransferBall(modifier: Modifier = Modifier) {
                                     change.consume()
                                 }
                             } else {
-                                if (moved <= 12f) menu = true
+                                if (moved <= 12f) {
+                                    if (crossDevice) {
+                                        // 跨设备只可能是复制，直接执行
+                                        if (hasSel) AppStore.copyToOther(AppStore.active)
+                                    } else {
+                                        expanded = hasSel && !expanded
+                                    }
+                                }
                                 AppStore.saveBall(offset.x, offset.y)
                                 change.consume()
                                 break
@@ -1055,21 +1084,24 @@ private fun TransferBall(modifier: Modifier = Modifier) {
                 modifier = Modifier.size(20.dp),
             )
         }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(
-                text = { Text("复制到另一栏", fontSize = 13.sp) },
-                onClick = {
-                    menu = false
+        // 同一设备内（本机↔本机）才需要区分复制还是移动，从球上方弹出两个圆钮
+        if (expanded) {
+            Column(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(y = (-100).dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RoundAction(Icons.Filled.ContentCopy, "复制") {
+                    expanded = false
                     AppStore.copyToOther(AppStore.active)
-                },
-            )
-            DropdownMenuItem(
-                text = { Text("移动到另一栏", fontSize = 13.sp) },
-                onClick = {
-                    menu = false
+                }
+                RoundAction(Icons.Filled.DriveFileMove, "移动") {
+                    expanded = false
                     AppStore.moveToOther(AppStore.active)
-                },
-            )
+                }
+            }
         }
     }
 }
