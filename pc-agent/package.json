@@ -1,0 +1,13 @@
+{
+  "name": "wifibridge-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "局域网文件桥 - 电脑端服务",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

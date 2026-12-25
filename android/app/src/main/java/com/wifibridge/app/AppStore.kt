@@ -1,0 +1,559 @@
+package com.wifibridge.app
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.wifibridge.app.data.FileEntry
+import com.wifibridge.app.data.PaneKind
+import com.wifibridge.app.data.Prefs
+import com.wifibridge.app.data.RemoteInfo
+import com.wifibridge.app.data.Side
+import com.wifibridge.app.data.TransferItem
+import com.wifibridge.app.data.TransferState
+import com.wifibridge.app.local.LocalFs
+import com.wifibridge.app.net.ApiClient
+import com.wifibridge.app.transfer.TransferEngine
+import com.wifibridge.app.transfer.TransferJob
+import com.wifibridge.app.update.UpdateChecker
+import com.wifibridge.app.update.UpdateInfo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.concurrent.atomic.AtomicLong
+
+/** 单个栏位（左侧或右侧）的界面状态 */
+data class PaneState(
+    val kind: PaneKind,
+    val path: String,
+    val entries: List<FileEntry> = emptyList(),
+    val parent: String? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
+    val selected: Set<String> = emptySet(),
+    val selectMode: Boolean = false,
+    val isDrives: Boolean = false,
+)
+
+/**
+ * 全局状态与动作中枢。
+ * 不依赖 ViewModel 生命周期，Activity 重建后状态仍在。
+ */
+object AppStore {
+
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private var prefsRef: Prefs? = null
+    var prefs: Prefs
+        get() = prefsRef ?: error("AppStore 尚未初始化")
+        set(value) { prefsRef = value }
+
+    var api: ApiClient? = null
+        private set
+    var engine: TransferEngine? = null
+        private set
+
+    var remote by mutableStateOf<RemoteInfo?>(null)
+        private set
+    var connecting by mutableStateOf(false)
+        private set
+    var toast by mutableStateOf<String?>(null)
+
+    var left by mutableStateOf(PaneState(PaneKind.LOCAL, ""))
+        private set
+    var right by mutableStateOf(PaneState(PaneKind.REMOTE, ""))
+        private set
+
+    var active by mutableStateOf(Side.LEFT)
+    var transfers by mutableStateOf<List<TransferItem>>(emptyList())
+        private set
+    var transferBusy by mutableStateOf(false)
+        private set
+
+    var concurrency by mutableStateOf(4)
+
+    private val idGen = AtomicLong(1)
+
+    fun init(context: Context) {
+        if (prefsRef != null) return
+        val p = Prefs(context.applicationContext)
+        prefs = p
+        concurrency = p.concurrency
+        left = PaneState(PaneKind.LOCAL, LocalFs.primaryRoot())
+        refresh(Side.LEFT)
+    }
+
+    // ------------------------------------------------------------ 连接管理
+
+    fun connect(info: RemoteInfo, onDone: (Boolean) -> Unit) {
+        connecting = true
+        scope.launch {
+            try {
+                val client = ApiClient(info)
+                val real = withContext(Dispatchers.IO) { client.fetchInfo() }
+                api?.shutdown()
+                api = client
+                engine = TransferEngine(client)
+                remote = real
+                prefs.lastHost = info.host
+                prefs.lastPort = info.port
+                prefs.lastToken = info.token
+
+                right = PaneState(PaneKind.REMOTE, "")
+                refresh(Side.RIGHT)
+                if (left.kind == PaneKind.LOCAL) {
+                    left = PaneState(PaneKind.LOCAL, LocalFs.primaryRoot())
+                    refresh(Side.LEFT)
+                }
+                onDone(true)
+            } catch (e: Exception) {
+                api?.shutdown()
+                api = null
+                engine = null
+                remote = null
+                toast = "连接失败：${e.message}"
+                onDone(false)
+            } finally {
+                connecting = false
+            }
+        }
+    }
+
+    fun disconnect() {
+        api?.shutdown()
+        api = null
+        engine = null
+        remote = null
+        right = PaneState(PaneKind.REMOTE, "")
+    }
+
+    // ------------------------------------------------------------ 栏位操作
+
+    fun pane(side: Side): PaneState = if (side == Side.LEFT) left else right
+
+    private fun update(side: Side, block: (PaneState) -> PaneState) {
+        if (side == Side.LEFT) left = block(left) else right = block(right)
+    }
+
+    fun setKind(side: Side, kind: PaneKind) {
+        if (kind == PaneKind.REMOTE && api == null) {
+            toast = "请先连接电脑"
+            return
+        }
+        val startPath = if (kind == PaneKind.LOCAL) LocalFs.primaryRoot() else ""
+        update(side) {
+            it.copy(
+                kind = kind,
+                path = startPath,
+                entries = emptyList(),
+                selected = emptySet(),
+                selectMode = false,
+                parent = null,
+            )
+        }
+        refresh(side)
+    }
+
+    fun open(side: Side, entry: FileEntry) {
+        if (!entry.isDir) {
+            toast = "这是文件，长按可以操作它"
+            return
+        }
+        update(side) { it.copy(path = entry.path, selected = emptySet(), selectMode = false) }
+        refresh(side)
+    }
+
+    fun openPath(side: Side, path: String) {
+        update(side) { it.copy(path = path, selected = emptySet(), selectMode = false) }
+        refresh(side)
+    }
+
+    /** 该栏还能不能返回上级 */
+    fun canGoUp(side: Side): Boolean {
+        val state = pane(side)
+        return if (state.kind == PaneKind.LOCAL) state.path.isNotEmpty() else state.parent != null
+    }
+
+    fun up(side: Side) {
+        val current = pane(side)
+        if (current.kind == PaneKind.LOCAL) {
+            val parent = LocalFs.parentOf(current.path)
+            if (parent == null) {
+                update(side) { it.copy(path = "", entries = LocalFs.roots(), parent = null) }
+            } else {
+                openPath(side, parent)
+            }
+        } else {
+            val parent = current.parent
+            if (parent == null) {
+                update(side) { it.copy(path = "", selected = emptySet()) }
+                refresh(side)
+            } else {
+                openPath(side, parent)
+            }
+        }
+    }
+
+    fun refresh(side: Side) {
+        val current = pane(side)
+        update(side) { it.copy(loading = true, error = null) }
+        scope.launch {
+            try {
+                when {
+                    current.kind == PaneKind.LOCAL && current.path.isEmpty() -> {
+                        update(side) {
+                            it.copy(entries = LocalFs.roots(), loading = false, parent = null)
+                        }
+                    }
+                    current.kind == PaneKind.LOCAL -> {
+                        val entries = withContext(Dispatchers.IO) { LocalFs.list(current.path) }
+                        update(side) {
+                            it.copy(
+                                entries = entries,
+                                loading = false,
+                                parent = LocalFs.parentOf(current.path),
+                                isDrives = false,
+                            )
+                        }
+                    }
+                    else -> {
+                        val client = api ?: throw IllegalStateException("尚未连接电脑")
+                        val listing = client.list(current.path)
+                        update(side) {
+                            it.copy(
+                                path = listing.path,
+                                entries = listing.entries,
+                                parent = listing.parent,
+                                isDrives = listing.isDrives,
+                                loading = false,
+                            )
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                update(side) { it.copy(loading = false, error = e.message ?: "读取失败") }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ 选择与操作
+
+    fun toggleSelect(side: Side, path: String) {
+        update(side) {
+            val selected = if (path in it.selected) it.selected - path else it.selected + path
+            it.copy(selected = selected, selectMode = selected.isNotEmpty() || it.selectMode)
+        }
+    }
+
+    fun setSelectMode(side: Side, on: Boolean) {
+        update(side) { it.copy(selectMode = on, selected = if (on) it.selected else emptySet()) }
+    }
+
+    fun selectAll(side: Side) {
+        update(side) { it.copy(selected = it.entries.map { e -> e.path }.toSet(), selectMode = true) }
+    }
+
+    private fun selectedEntries(side: Side): List<FileEntry> {
+        val current = pane(side)
+        return current.entries.filter { it.path in current.selected }
+    }
+
+    fun newFolder(side: Side, name: String) {
+        val current = pane(side)
+        if (current.path.isEmpty()) {
+            toast = "请先进入一个目录"
+            return
+        }
+        scope.launch {
+            try {
+                if (current.kind == PaneKind.LOCAL) {
+                    withContext(Dispatchers.IO) {
+                        LocalFs.mkdir(File(current.path, name).absolutePath)
+                    }
+                } else {
+                    api?.mkdir(joinRemote(current.path, name))
+                }
+                toast = "已创建 $name"
+                refresh(side)
+            } catch (e: Exception) {
+                toast = "创建失败：${e.message}"
+            }
+        }
+    }
+
+    fun rename(side: Side, entry: FileEntry, newName: String) {
+        if (newName.isBlank() || newName == entry.name) return
+        scope.launch {
+            try {
+                if (pane(side).kind == PaneKind.LOCAL) {
+                    withContext(Dispatchers.IO) { LocalFs.rename(entry.path, newName) }
+                } else {
+                    api?.rename(entry.path, newName)
+                }
+                toast = "已重命名"
+                refresh(side)
+            } catch (e: Exception) {
+                toast = "重命名失败：${e.message}"
+            }
+        }
+    }
+
+    fun deleteSelected(side: Side) {
+        val entries = selectedEntries(side)
+        if (entries.isEmpty()) {
+            toast = "请先选择项目"
+            return
+        }
+        scope.launch {
+            try {
+                if (pane(side).kind == PaneKind.LOCAL) {
+                    withContext(Dispatchers.IO) { entries.forEach { LocalFs.delete(it.path) } }
+                } else {
+                    api?.delete(entries.map { it.path })
+                }
+                toast = "已删除 ${entries.size} 项"
+                update(side) { it.copy(selected = emptySet(), selectMode = false) }
+                refresh(side)
+                refresh(other(side))
+            } catch (e: Exception) {
+                toast = "删除失败：${e.message}"
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ 传输
+
+    private fun other(side: Side): Side = if (side == Side.LEFT) Side.RIGHT else Side.LEFT
+
+    fun copyToOther(side: Side) = transfer(side, move = false)
+
+    fun moveToOther(side: Side) = transfer(side, move = true)
+
+    private fun transfer(side: Side, move: Boolean) {
+        val src = pane(side)
+        val dst = pane(other(side))
+        val entries = selectedEntries(side)
+        if (entries.isEmpty()) {
+            toast = "请先选择要" + (if (move) "移动" else "复制") + "的项目"
+            return
+        }
+        if (dst.path.isEmpty()) {
+            toast = "目标栏还没进入目录"
+            return
+        }
+        if (transferBusy) {
+            toast = "有传输任务正在执行"
+            return
+        }
+
+        scope.launch {
+            transferBusy = true
+            try {
+                when {
+                    src.kind == PaneKind.LOCAL && dst.kind == PaneKind.LOCAL -> {
+                        localToLocal(entries, dst.path, move)
+                    }
+                    src.kind == PaneKind.REMOTE && dst.kind == PaneKind.REMOTE -> {
+                        val client = api ?: throw IllegalStateException("尚未连接")
+                        val paths = entries.map { it.path }
+                        if (move) client.move(paths, dst.path) else client.copy(paths, dst.path)
+                    }
+                    else -> {
+                        val jobs = ArrayList<TransferJob>()
+                        if (src.kind == PaneKind.REMOTE) {
+                            entries.forEach { engine!!.planRemote(it, dst.path, jobs) }
+                        } else {
+                            entries.forEach { engine!!.planLocal(File(it.path), dst.path, jobs) }
+                        }
+                        executeJobs(jobs, src.kind)
+                    }
+                }
+                toast = (if (move) "移动" else "复制") + "完成"
+                if (move) update(side) { it.copy(selected = emptySet(), selectMode = false) }
+                refresh(side)
+                refresh(other(side))
+            } catch (e: Exception) {
+                toast = "传输失败：${e.message}"
+            } finally {
+                transferBusy = false
+            }
+        }
+    }
+
+    private suspend fun localToLocal(entries: List<FileEntry>, destDir: String, move: Boolean) {
+        withContext(Dispatchers.IO) {
+            entries.forEach { entry ->
+                val src = File(entry.path)
+                val target = File(LocalFs.suggestUnique(destDir, entry.name))
+                if (move) {
+                    if (!src.renameTo(target)) {
+                        src.copyRecursively(target, overwrite = false)
+                        src.deleteRecursively()
+                    }
+                } else {
+                    src.copyRecursively(target, overwrite = false)
+                }
+            }
+        }
+    }
+
+    private suspend fun executeJobs(jobs: List<TransferJob>, srcKind: PaneKind) {
+        val fileJobs = jobs.filter { !it.isDir }
+        val totalBytes = fileJobs.sumOf { it.size }
+
+        val item = TransferItem(
+            id = idGen.getAndIncrement(),
+            name = if (jobs.size == 1) jobs[0].name else "共 ${fileJobs.size} 个文件",
+            total = totalBytes,
+            state = TransferState.RUNNING,
+        )
+        transfers = transfers + item
+
+        var finished = 0L
+        fun updateItem(
+            done: Long,
+            speed: Long,
+            state: TransferState = TransferState.RUNNING,
+            message: String = "",
+        ) {
+            // worker 线程会回调进度，统一切回主线程写 Compose 状态
+            scope.launch {
+                transfers = transfers.map {
+                    if (it.id == item.id) {
+                        it.copy(done = done, speed = speed, state = state, message = message)
+                    } else {
+                        it
+                    }
+                }
+            }
+        }
+
+        // 先建目录，避免文件写入时目标路径不存在
+        for (job in jobs.filter { it.isDir }) {
+            if (srcKind == PaneKind.REMOTE) {
+                withContext(Dispatchers.IO) { File(job.destPath).mkdirs() }
+            } else {
+                api?.mkdir(job.destPath)
+            }
+        }
+
+        try {
+            for (job in fileJobs) {
+                if (engine?.isCancelled == true) throw IllegalStateException("已取消")
+                val base = finished
+                if (srcKind == PaneKind.REMOTE) {
+                    engine!!.downloadFile(
+                        remotePath = job.srcPath,
+                        size = job.size,
+                        targetFile = File(job.destPath),
+                        chunkSize = remote?.chunkSize ?: (4L * 1024 * 1024),
+                        concurrency = concurrency,
+                    ) { done, _, speed -> updateItem(base + done, speed) }
+                } else {
+                    engine!!.uploadFile(
+                        localFile = File(job.srcPath),
+                        remoteTarget = job.destPath,
+                        concurrency = concurrency,
+                    ) { done, _, speed -> updateItem(base + done, speed) }
+                }
+                finished += job.size
+                updateItem(finished, 0)
+            }
+            updateItem(totalBytes, 0, TransferState.DONE, "完成")
+        } catch (e: Exception) {
+            updateItem(finished, 0, TransferState.FAILED, e.message ?: "失败")
+            throw e
+        }
+    }
+
+    fun cancelTransfer() {
+        engine?.cancel()
+        scope.launch {
+            kotlinx.coroutines.delay(300)
+            engine?.reset()
+        }
+    }
+
+    fun clearFinishedTransfers() {
+        transfers = transfers.filter {
+            it.state == TransferState.RUNNING || it.state == TransferState.QUEUED
+        }
+    }
+
+    fun applyConcurrency(value: Int) {
+        concurrency = value
+        prefs.concurrency = value
+    }
+
+    // ------------------------------------------------------------ 自更新
+
+    var updateInfo by mutableStateOf<UpdateInfo?>(null)
+        private set
+    var updateChecking by mutableStateOf(false)
+        private set
+    var updateDownloading by mutableStateOf(false)
+        private set
+    var updateProgress by mutableStateOf(0f)
+        private set
+    var updateMessage by mutableStateOf<String?>(null)
+
+    fun dismissUpdate() {
+        updateInfo = null
+    }
+
+    /** silent=true 时不打扰用户（启动时后台检查），false 时把结果反馈到界面 */
+    fun checkUpdate(context: Context, silent: Boolean = true) {
+        if (!UpdateChecker.isConfigured() || updateChecking) {
+            if (!silent) updateMessage = "未配置更新仓库"
+            return
+        }
+        updateChecking = true
+        updateMessage = null
+        scope.launch {
+            try {
+                val info = UpdateChecker.check(context)
+                updateInfo = info
+                if (info == null && !silent) {
+                    updateMessage = "已是最新版本 ${UpdateChecker.currentVersion(context)}"
+                }
+            } catch (e: Exception) {
+                if (!silent) updateMessage = "检查失败：${e.message}"
+            } finally {
+                updateChecking = false
+            }
+        }
+    }
+
+    fun downloadUpdate(context: Context) {
+        val info = updateInfo ?: return
+        if (updateDownloading) return
+        scope.launch {
+            updateDownloading = true
+            updateProgress = 0f
+            updateMessage = null
+            try {
+                val apk = UpdateChecker.download(context, info) { done, total ->
+                    val p = if (total > 0) done.toFloat() / total else 0f
+                    scope.launch { updateProgress = p }
+                }
+                if (!UpdateChecker.canInstall(context)) {
+                    UpdateChecker.openInstallPermission(context)
+                    updateMessage = "请先允许本应用安装未知应用，然后回来再点一次更新"
+                } else {
+                    UpdateChecker.install(context, apk)
+                    updateMessage = null
+                }
+            } catch (e: Exception) {
+                updateMessage = "更新失败：${e.message}"
+            } finally {
+                updateDownloading = false
+            }
+        }
+    }
+
+    private fun joinRemote(base: String, name: String): String =
+        if (base.isEmpty()) name else base.trimEnd('/', '\\') + "/" + name
+}

@@ -1,0 +1,26 @@
+# ---------- 构建产物 ----------
+android/build/
+android/app/build/
+android/.gradle/
+android/.kotlin/
+android/local.properties
+android/captures/
+*.apk
+*.aab
+
+# ---------- 电脑端 ----------
+# 含访问令牌，绝不能提交
+pc-agent/config.json
+pc-agent/native/bin/
+pc-agent/native/obj/
+pc-agent/*.exe
+pc-agent/node_modules/
+pc-agent/package-lock.json
+
+# ---------- 系统与编辑器 ----------
+.DS_Store
+Thumbs.db
+*.log
+.idea/
+*.iml
+.vscode/
