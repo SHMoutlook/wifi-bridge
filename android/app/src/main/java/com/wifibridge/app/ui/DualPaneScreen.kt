@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -61,9 +62,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -959,9 +965,26 @@ private fun UpdateDialog() {
 }
 
 /** 可拖到任意位置的悬浮球：复制 / 移动到另一栏 */
-/** 悬浮球上方的小圆钮 */
+/** 悬浮球上方的小圆钮（图标） */
 @Composable
 private fun RoundAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    RoundAction(label, onClick) {
+        Icon(
+            icon,
+            contentDescription = label,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+/** 悬浮球上方的小圆钮（自定义绘制内容） */
+@Composable
+private fun RoundAction(
+    label: String,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
     Box(
         Modifier
             .size(40.dp)
@@ -970,12 +993,40 @@ private fun RoundAction(icon: ImageVector, label: String, onClick: () -> Unit) {
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            icon,
-            contentDescription = label,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(18.dp),
+        content()
+    }
+}
+
+/** 自绘的全选图标：横线前面是方框；已全选时方框里打勾 */
+@Composable
+private fun ChecklistIcon(checked: Boolean) {
+    val color = MaterialTheme.colorScheme.primary
+    Canvas(Modifier.size(18.dp)) {
+        val s = size.minDimension
+        val w = s * 0.1f
+        val box = s * 0.36f
+
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w / 2f, w / 2f),
+            size = Size(box, box),
+            cornerRadius = CornerRadius(box * 0.22f, box * 0.22f),
+            style = Stroke(w),
         )
+
+        if (checked) {
+            val path = Path().apply {
+                moveTo(box * 0.2f, box * 0.52f)
+                lineTo(box * 0.42f, box * 0.76f)
+                lineTo(box * 0.84f, box * 0.24f)
+            }
+            drawPath(path, color, style = Stroke(w, cap = StrokeCap.Round))
+        }
+
+        val x0 = box + s * 0.14f
+        val x1 = s - w / 2f
+        drawLine(color, Offset(x0, s * 0.3f), Offset(x1, s * 0.3f), w, StrokeCap.Round)
+        drawLine(color, Offset(x0, s * 0.7f), Offset(x1, s * 0.7f), w, StrokeCap.Round)
     }
 }
 
@@ -1066,7 +1117,16 @@ private fun TransferBall(
             if (sel.size == 1) {
                 actions.add(Triple(Icons.Filled.Edit, "重命名") { onRename() })
             }
-            actions.add(Triple(Icons.Filled.Checklist, "全选") { AppStore.selectAll(active) })
+            val paneNow = AppStore.pane(active)
+            val allSel = paneNow.entries.isNotEmpty() && sel.size == paneNow.entries.size
+            val selLabel = if (allSel) "取消全选" else "全选"
+
+            actions.add(
+                Triple(Icons.Filled.Checklist, selLabel) {
+                    if (allSel) AppStore.setSelection(active, emptySet())
+                    else AppStore.selectAll(active)
+                }
+            )
 
             actions.forEachIndexed { index, item ->
                 Box(
@@ -1079,9 +1139,21 @@ private fun TransferBall(
                             scaleY = scale
                         },
                 ) {
-                    RoundAction(item.first, item.second) {
-                        expanded = false
-                        item.third()
+                    if (item.second == "全选" || item.second == "取消全选") {
+                        RoundAction(
+                            item.second,
+                            onClick = {
+                                expanded = false
+                                item.third()
+                            },
+                        ) {
+                            ChecklistIcon(checked = allSel)
+                        }
+                    } else {
+                        RoundAction(item.first, item.second) {
+                            expanded = false
+                            item.third()
+                        }
                     }
                 }
             }
