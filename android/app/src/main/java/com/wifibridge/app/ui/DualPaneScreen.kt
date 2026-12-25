@@ -71,6 +71,9 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
@@ -197,23 +200,26 @@ fun DualPaneScreen(
             }
 
             TransferStrip()
+        }
 
-            // 只有选中文件时才出现的操作栏
-            val activePane = AppStore.pane(AppStore.active)
-            val selCount = activePane.selected.size
-            val allSelected = activePane.entries.isNotEmpty() && selCount == activePane.entries.size
-            if (selCount > 0) {
-                SelectionBar(
-                    count = selCount,
-                    allSelected = allSelected,
-                    onToggleAll = {
-                        val s = AppStore.active
-                        if (allSelected) AppStore.setSelection(s, emptySet())
-                        else AppStore.selectAll(s)
-                    },
-                    onDone = { AppStore.setSelection(AppStore.active, emptySet()) },
-                )
-            }
+        // 选中时从顶部浮出，浮在列表之上，不挤压布局
+        val activePane = AppStore.pane(AppStore.active)
+        val selCount = activePane.selected.size
+        val allSelected = activePane.entries.isNotEmpty() && selCount == activePane.entries.size
+        if (selCount > 0) {
+            SelectionCard(
+                count = selCount,
+                allSelected = allSelected,
+                onToggleAll = {
+                    val s = AppStore.active
+                    if (allSelected) AppStore.setSelection(s, emptySet())
+                    else AppStore.selectAll(s)
+                },
+                onDone = { AppStore.setSelection(AppStore.active, emptySet()) },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 58.dp, start = 10.dp, end = 10.dp),
+            )
         }
 
         // 可拖动的悬浮球：复制 / 移动到另一栏
@@ -424,11 +430,14 @@ private fun FilePane(
     var swipeAnchor by remember(state.kind, state.path) { mutableStateOf<String?>(null) }
     var swipeBase by remember(state.kind, state.path) { mutableStateOf<Set<String>>(emptySet()) }
     var swipeAdd by remember(state.kind, state.path) { mutableStateOf(true) }
+    // 上一次滑到的那一行，避免同一行反复切换
+    val lastSwipeRow = remember(state.kind, state.path) { arrayOfNulls<String>(1) }
 
     fun startSwipe(entry: FileEntry) {
         val base = state.selected
         swipeBase = base
         swipeAnchor = entry.path
+        lastSwipeRow[0] = entry.path
         // 起点已选中 → 本次滑动为取消；未选中 → 为添加
         swipeAdd = entry.path !in base
         AppStore.active = side
@@ -438,23 +447,22 @@ private fun FilePane(
         )
     }
 
+    // 划过哪一行就切换哪一行（不是整段区间一起变）
     fun moveSwipe(absY: Float) {
-        val anchor = swipeAnchor ?: return
+        if (swipeAnchor == null) return
         val target = rowBounds.entries
             .firstOrNull { absY >= it.value.start && absY <= it.value.endInclusive }
             ?.key ?: return
-        val entries = state.entries
-        val ai = entries.indexOfFirst { it.path == anchor }
-        val ci = entries.indexOfFirst { it.path == target }
-        if (ai < 0 || ci < 0) return
-        val lo = minOf(ai, ci)
-        val hi = maxOf(ai, ci)
-        val range = entries.subList(lo, hi + 1).map { it.path }.toSet()
-        AppStore.setSelection(side, if (swipeAdd) swipeBase + range else swipeBase - range)
+        if (target == lastSwipeRow[0]) return
+        lastSwipeRow[0] = target
+        val sel = AppStore.pane(side).selected.toMutableSet()
+        if (swipeAdd) sel.add(target) else sel.remove(target)
+        AppStore.setSelection(side, sel)
     }
 
     fun endSwipe() {
         swipeAnchor = null
+        lastSwipeRow[0] = null
     }
 
     Column(
@@ -901,26 +909,31 @@ private fun timeText(ms: Long?): String {
         .format(java.util.Date(ms))
 }
 
-/** 选中文件后才出现：全选 / 取消全选 / 完成 */
+/** 选中文件后浮出的顶部卡片 */
 @Composable
-private fun SelectionBar(
+private fun SelectionCard(
     count: Int,
     allSelected: Boolean,
     onToggleAll: () -> Unit,
     onDone: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 12.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 4.dp,
     ) {
-        Text("已选 $count 项", fontSize = 12.sp, modifier = Modifier.weight(1f))
-        TextButton(onClick = onToggleAll) {
-            Text(if (allSelected) "取消全选" else "全选", fontSize = 12.sp)
+        Row(
+            Modifier.padding(start = 14.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("已选 $count 项", fontSize = 12.sp, modifier = Modifier.weight(1f))
+            TextButton(onClick = onToggleAll) {
+                Text(if (allSelected) "取消全选" else "全选", fontSize = 12.sp)
+            }
+            TextButton(onClick = onDone) { Text("完成", fontSize = 12.sp) }
         }
-        TextButton(onClick = onDone) { Text("完成", fontSize = 12.sp) }
     }
 }
 
@@ -1007,20 +1020,30 @@ private fun TransferBall(modifier: Modifier = Modifier) {
                     else MaterialTheme.colorScheme.surfaceVariant
                 )
                 .pointerInput(Unit) {
-                    var moved = 0f
-                    detectDragGestures(
-                        onDragStart = { moved = 0f },
-                        onDrag = { change, drag ->
-                            change.consume()
-                            moved += drag.getDistance()
-                            offset += drag
-                        },
-                        onDragEnd = {
-                            AppStore.saveBall(offset.x, offset.y)
-                            if (moved < 10f) menu = true
-                        },
-                        onDragCancel = { },
-                    )
+                    // 自己处理手势：轻点=弹菜单，拖动=移动位置。
+                    // 不能用 detectDragGestures，它只在真的拖起来之后才回调，
+                    // 纯轻点不会有 onDragEnd，导致点了没反应。
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var moved = 0f
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.pressed) {
+                                val delta = change.positionChange()
+                                moved += delta.getDistance()
+                                if (moved > 12f) {
+                                    offset += delta
+                                    change.consume()
+                                }
+                            } else {
+                                if (moved <= 12f) menu = true
+                                AppStore.saveBall(offset.x, offset.y)
+                                change.consume()
+                                break
+                            }
+                        }
+                    }
                 },
             contentAlignment = Alignment.Center,
         ) {
