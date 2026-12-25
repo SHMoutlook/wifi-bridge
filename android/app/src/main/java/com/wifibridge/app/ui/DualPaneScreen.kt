@@ -408,6 +408,7 @@ private fun FilePane(side: Side, modifier: Modifier = Modifier) {
                 items(state.entries, key = { it.path }) { entry ->
                     EntryRow(
                         entry = entry,
+                        isLocal = state.kind == PaneKind.LOCAL,
                         selected = entry.path in state.selected,
                         selectMode = state.selectMode,
                         onClick = {
@@ -431,6 +432,7 @@ private fun FilePane(side: Side, modifier: Modifier = Modifier) {
 @Composable
 private fun EntryRow(
     entry: FileEntry,
+    isLocal: Boolean,
     selected: Boolean,
     selectMode: Boolean,
     onClick: () -> Unit,
@@ -446,13 +448,7 @@ private fun EntryRow(
             .padding(horizontal = 6.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = if (entry.isDir) Icons.Filled.Folder else Icons.Filled.InsertDriveFile,
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
-            tint = if (entry.isDir) MaterialTheme.colorScheme.onSurface
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        EntryIcon(entry = entry, isLocal = isLocal, size = 16.dp)
         Spacer(Modifier.width(6.dp))
         Text(
             text = entry.name,

@@ -4,6 +4,9 @@ import android.graphics.BitmapFactory
 import android.media.MediaPlayer
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +24,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -241,17 +247,80 @@ fun AudioPlayerDialog(file: File, onDismiss: () -> Unit) {
         }
     }
 
-    ShellDialog(title = file.name, onDismiss = onDismiss, heightFraction = 0.55f) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+    fun toggle() {
+        try {
+            if (player.isPlaying) {
+                player.pause()
+                playing = false
+            } else {
+                player.start()
+                playing = true
+            }
+        } catch (e: Exception) {
+        }
+    }
+
+    fun seekBy(delta: Int) {
+        try {
+            val target = (player.currentPosition + delta).coerceIn(0, maxOf(duration, 0))
+            player.seekTo(target)
+            position = target
+        } catch (e: Exception) {
+        }
+    }
+
+    ShellDialog(title = file.name, onDismiss = onDismiss, heightFraction = 0.62f) {
+        Column(
+            Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
             if (error != null) {
-                Text("$error", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                Text(error ?: "", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                 return@Column
             }
-            Text(
-                text = "${timeText(position)} / ${timeText(duration)}",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+
+            // 大号播放/暂停键
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .size(72.dp)
+                    .clickable { toggle() },
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (playing) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                Modifier
+                                    .size(6.dp, 24.dp)
+                                    .background(
+                                        MaterialTheme.colorScheme.onPrimary,
+                                        RoundedCornerShape(1.dp)
+                                    )
+                            )
+                            Box(
+                                Modifier
+                                    .size(6.dp, 24.dp)
+                                    .background(
+                                        MaterialTheme.colorScheme.onPrimary,
+                                        RoundedCornerShape(1.dp)
+                                    )
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = "播放",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(40.dp),
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
             Slider(
                 value = position.toFloat(),
                 onValueChange = {
@@ -262,26 +331,29 @@ fun AudioPlayerDialog(file: File, onDismiss: () -> Unit) {
                     }
                 },
                 valueRange = 0f..(if (duration > 0) duration.toFloat() else 1f),
+                modifier = Modifier.fillMaxWidth(),
             )
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                TextButton(onClick = {
-                    try {
-                        if (player.isPlaying) {
-                            player.pause()
-                            playing = false
-                        } else {
-                            player.start()
-                            playing = true
-                        }
-                    } catch (e: Exception) {
-                    }
-                }) { Text(if (playing) "暂停" else "播放", fontSize = 13.sp) }
-                Spacer(Modifier.width(12.dp))
-                TextButton(onClick = { onDismiss() }) { Text("关闭", fontSize = 13.sp) }
+                Text(
+                    timeText(position),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    timeText(duration),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                TextButton(onClick = { seekBy(-15000) }) { Text("−15s", fontSize = 13.sp) }
+                TextButton(onClick = { seekBy(15000) }) { Text("+15s", fontSize = 13.sp) }
             }
         }
     }
@@ -354,6 +426,8 @@ fun ApkExportDialog(destDir: String, onDismiss: () -> Unit) {
                                     selected = if (checked) selected - app.pkg else selected + app.pkg
                                 },
                             )
+                            AppIcon(app.pkg, 30.dp)
+                            Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     app.label,
