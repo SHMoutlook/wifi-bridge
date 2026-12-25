@@ -70,6 +70,12 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -136,6 +142,7 @@ fun DualPaneScreen(
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             // 顶部状态栏
             Row(
@@ -161,6 +168,12 @@ fun DualPaneScreen(
                 if (AppStore.remote != null) {
                     TextButton(onClick = onDisconnect) { Text("断开", fontSize = 12.sp) }
                 }
+                IconButton(onClick = { AppStore.refresh(Side.LEFT); AppStore.refresh(Side.RIGHT) }) {
+                    Icon(Icons.Filled.Refresh, contentDescription = "刷新", modifier = Modifier.size(19.dp))
+                }
+                IconButton(onClick = { folderText = ""; newFolderSide = AppStore.active }) {
+                    Icon(Icons.Filled.Add, contentDescription = "新建文件夹", modifier = Modifier.size(20.dp))
+                }
                 TextButton(onClick = { AppStore.apkPicker = true }) { Text("APK", fontSize = 12.sp) }
                 IconButton(onClick = onOpenSettings) {
                     Icon(Icons.Filled.Settings, contentDescription = "设置", modifier = Modifier.size(20.dp))
@@ -181,74 +194,110 @@ fun DualPaneScreen(
 
             UpdateBar()
             TransferStrip()
-            ActionBar(
-                onCopy = { AppStore.copyToOther(AppStore.active) },
-                onMove = { AppStore.moveToOther(AppStore.active) },
-                onDelete = { deleteSide = AppStore.active },
-                onNewFolder = { folderText = ""; newFolderSide = AppStore.active },
-                onRefresh = { AppStore.refresh(Side.LEFT); AppStore.refresh(Side.RIGHT) },
-                onSelectAll = { AppStore.selectAll(AppStore.active) },
-            )
+
+            // 只有选中文件时才出现的操作栏
+            val activePane = AppStore.pane(AppStore.active)
+            val selCount = activePane.selected.size
+            val allSelected = activePane.entries.isNotEmpty() && selCount == activePane.entries.size
+            if (selCount > 0) {
+                SelectionBar(
+                    count = selCount,
+                    allSelected = allSelected,
+                    onToggleAll = {
+                        val s = AppStore.active
+                        if (allSelected) AppStore.setSelection(s, emptySet())
+                        else AppStore.selectAll(s)
+                    },
+                    onDone = { AppStore.setSelection(AppStore.active, emptySet()) },
+                )
+            }
+        }
+
+        // 可拖动的悬浮球：复制 / 移动到另一栏
+        TransferBall(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 14.dp, bottom = 92.dp)
+        )
         }
     }
 
     // ---- 长按菜单 ----
     menuTarget?.let { (side, entry) ->
+        val pane = AppStore.pane(side)
+        val picked = pane.selected
+        val multi = picked.size > 1
+        val sizeSum = pane.entries.filter { it.path in picked }.sumOf { it.size }
+        val ext = entry.name.substringAfterLast('.', "").uppercase()
+
         AlertDialog(
             onDismissRequest = { menuTarget = null },
-            title = { Text(entry.name, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            title = {
+                Text(
+                    if (multi) "已选择 ${picked.size} 项" else entry.name,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
             text = {
                 Column {
-                    if (entry.isDir) {
-                        MenuRow("进入") {
+                    InfoLine("大小", if (multi) sizeText(sizeSum) else sizeText(entry.size))
+                    InfoLine("修改时间", timeText(entry.mtime))
+                    if (!multi) {
+                        InfoLine(
+                            "类型",
+                            if (entry.isDir) "文件夹" else if (ext.isEmpty()) "文件" else "$ext 文件"
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    if (!multi) {
+                        if (entry.isDir) {
+                            MenuRow("进入") {
+                                menuTarget = null
+                                AppStore.open(side, entry)
+                            }
+                        } else {
+                            MenuRow("打开") {
+                                menuTarget = null
+                                AppStore.activateFile(context, side, entry)
+                            }
+                            MenuRow("用其他应用打开") {
+                                menuTarget = null
+                                AppStore.openWith(context, java.io.File(entry.path))
+                            }
+                        }
+                        MenuRow("重命名") {
                             menuTarget = null
-                            AppStore.open(side, entry)
+                            renameText = entry.name
+                            renameTarget = side to entry
                         }
                     } else {
-                        MenuRow("打开") {
+                        MenuRow("全选本栏") {
                             menuTarget = null
-                            AppStore.activateFile(context, side, entry)
+                            AppStore.selectAll(side)
                         }
-                        MenuRow("用其他应用打开") {
+                        MenuRow("复制到另一栏") {
                             menuTarget = null
-                            AppStore.openWith(context, java.io.File(entry.path))
+                            AppStore.copyToOther(side)
+                        }
+                        MenuRow("移动到另一栏") {
+                            menuTarget = null
+                            AppStore.moveToOther(side)
                         }
                     }
-                    MenuRow("重命名") {
+                    MenuRow(
+                        if (multi) "删除这 ${picked.size} 项" else "删除"
+                    ) {
                         menuTarget = null
-                        renameText = entry.name
-                        renameTarget = side to entry
-                    }
-                    MenuRow("复制到另一栏") {
-                        menuTarget = null
-                        if (entry.path !in AppStore.pane(side).selected) {
-                            AppStore.toggleSelect(side, entry.path)
-                        }
-                        AppStore.copyToOther(side)
-                    }
-                    MenuRow("移动到另一栏") {
-                        menuTarget = null
-                        if (entry.path !in AppStore.pane(side).selected) {
-                            AppStore.toggleSelect(side, entry.path)
-                        }
-                        AppStore.moveToOther(side)
-                    }
-                    MenuRow("多选") {
-                        menuTarget = null
-                        if (entry.path !in AppStore.pane(side).selected) {
-                            AppStore.toggleSelect(side, entry.path)
-                        }
-                    }
-                    MenuRow("删除") {
-                        menuTarget = null
-                        if (entry.path !in AppStore.pane(side).selected) {
-                            AppStore.toggleSelect(side, entry.path)
-                        }
                         deleteSide = side
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { menuTarget = null }) { Text("关闭") } },
+            confirmButton = {
+                TextButton(onClick = { menuTarget = null }) { Text("取消", fontSize = 12.sp) }
+            },
         )
     }
 
@@ -339,11 +388,14 @@ fun DualPaneScreen(
 
 @Composable
 private fun MenuRow(text: String, onClick: () -> Unit) {
-    TextButton(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, modifier = Modifier.fillMaxWidth(), fontSize = 14.sp)
+        Text(text, fontSize = 13.sp)
     }
 }
 
@@ -510,6 +562,11 @@ private fun FilePane(
                         },
                         onLongClick = {
                             AppStore.active = side
+                            // 长按保证这一项被选中；已经在多选里就保留原选择集，
+                            // 后续删除等操作会作用于全部选中项
+                            if (entry.path !in AppStore.pane(side).selected) {
+                                AppStore.setSelection(side, setOf(entry.path))
+                            }
                             onRequestMenu(side, entry)
                         },
                     )
@@ -818,45 +875,105 @@ private fun TransferStrip() {
 }
 
 @Composable
-private fun ActionBar(
-    onCopy: () -> Unit,
-    onMove: () -> Unit,
-    onDelete: () -> Unit,
-    onNewFolder: () -> Unit,
-    onRefresh: () -> Unit,
-    onSelectAll: () -> Unit,
+private fun InfoLine(key: String, value: String) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp)
+    ) {
+        Text(
+            key,
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(70.dp),
+        )
+        Text(value, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+private fun timeText(ms: Long?): String {
+    if (ms == null || ms <= 0L) return "-"
+    return java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+        .format(java.util.Date(ms))
+}
+
+/** 选中文件后才出现：全选 / 取消全选 / 完成 */
+@Composable
+private fun SelectionBar(
+    count: Int,
+    allSelected: Boolean,
+    onToggleAll: () -> Unit,
+    onDone: () -> Unit,
 ) {
     Row(
         Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.Start,
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 12.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BarAction(Icons.Filled.ContentCopy, "复制", onCopy)
-        BarAction(Icons.Filled.DriveFileMove, "移动", onMove)
-        BarAction(Icons.Filled.Delete, "删除", onDelete)
-        BarAction(Icons.Filled.Add, "新建", onNewFolder)
-        BarAction(Icons.Filled.Checklist, "全选", onSelectAll)
-        BarAction(Icons.Filled.Refresh, "刷新", onRefresh)
-        BarAction(Icons.Filled.SwapHoriz, "换栏", {
-            AppStore.active = if (AppStore.active == Side.LEFT) Side.RIGHT else Side.LEFT
-        })
+        Text("已选 $count 项", fontSize = 12.sp, modifier = Modifier.weight(1f))
+        TextButton(onClick = onToggleAll) {
+            Text(if (allSelected) "取消全选" else "全选", fontSize = 12.sp)
+        }
+        TextButton(onClick = onDone) { Text("完成", fontSize = 12.sp) }
     }
 }
 
+/** 可拖到任意位置的悬浮球：复制 / 移动到另一栏 */
 @Composable
-private fun BarAction(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Column(
-        Modifier
-            .width(56.dp)
-            .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(icon, contentDescription = label, modifier = Modifier.size(19.dp))
-        Text(label, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun TransferBall(modifier: Modifier = Modifier) {
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    var menu by remember { mutableStateOf(false) }
+    val hasSel = AppStore.pane(AppStore.active).selected.isNotEmpty()
+
+    Box(modifier.offset { IntOffset(offset.x.roundToInt(), offset.y.roundToInt()) }) {
+        Box(
+            Modifier
+                .size(46.dp)
+                .clip(CircleShape)
+                .background(
+                    if (hasSel) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.surfaceVariant
+                )
+                .pointerInput(Unit) {
+                    var moved = 0f
+                    detectDragGestures(
+                        onDragStart = { moved = 0f },
+                        onDrag = { change, drag ->
+                            change.consume()
+                            moved += drag.getDistance()
+                            offset += drag
+                        },
+                        onDragEnd = { if (moved < 10f) menu = true },
+                        onDragCancel = { },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.DriveFileMove,
+                contentDescription = "传输",
+                tint = if (hasSel) MaterialTheme.colorScheme.onPrimary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text("复制到另一栏", fontSize = 13.sp) },
+                onClick = {
+                    menu = false
+                    AppStore.copyToOther(AppStore.active)
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("移动到另一栏", fontSize = 13.sp) },
+                onClick = {
+                    menu = false
+                    AppStore.moveToOther(AppStore.active)
+                },
+            )
+        }
     }
 }
