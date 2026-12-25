@@ -277,6 +277,11 @@ object AppStore {
         }
     }
 
+    /** 批量设置选择集（滑动框选用） */
+    fun setSelection(side: Side, paths: Set<String>) {
+        update(side) { it.copy(selected = paths, selectMode = paths.isNotEmpty()) }
+    }
+
     fun setSelectMode(side: Side, on: Boolean) {
         update(side) { it.copy(selectMode = on, selected = if (on) it.selected else emptySet()) }
     }

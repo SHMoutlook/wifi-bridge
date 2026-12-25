@@ -69,6 +69,9 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -166,14 +169,14 @@ fun DualPaneScreen(
 
             // 双栏主体
             Row(Modifier.weight(1f)) {
-                FilePane(Side.LEFT, Modifier.weight(1f))
+                FilePane(Side.LEFT, Modifier.weight(1f), onRequestMenu = { s, e -> menuTarget = s to e })
                 Box(
                     Modifier
                         .width(1.dp)
                         .fillMaxHeight()
                         .background(MaterialTheme.colorScheme.outline)
                 )
-                FilePane(Side.RIGHT, Modifier.weight(1f))
+                FilePane(Side.RIGHT, Modifier.weight(1f), onRequestMenu = { s, e -> menuTarget = s to e })
             }
 
             UpdateBar()
@@ -196,7 +199,12 @@ fun DualPaneScreen(
             title = { Text(entry.name, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             text = {
                 Column {
-                    if (!entry.isDir) {
+                    if (entry.isDir) {
+                        MenuRow("进入") {
+                            menuTarget = null
+                            AppStore.open(side, entry)
+                        }
+                    } else {
                         MenuRow("打开") {
                             menuTarget = null
                             AppStore.activateFile(context, side, entry)
@@ -211,13 +219,32 @@ fun DualPaneScreen(
                         renameText = entry.name
                         renameTarget = side to entry
                     }
+                    MenuRow("复制到另一栏") {
+                        menuTarget = null
+                        if (entry.path !in AppStore.pane(side).selected) {
+                            AppStore.toggleSelect(side, entry.path)
+                        }
+                        AppStore.copyToOther(side)
+                    }
+                    MenuRow("移动到另一栏") {
+                        menuTarget = null
+                        if (entry.path !in AppStore.pane(side).selected) {
+                            AppStore.toggleSelect(side, entry.path)
+                        }
+                        AppStore.moveToOther(side)
+                    }
+                    MenuRow("多选") {
+                        menuTarget = null
+                        if (entry.path !in AppStore.pane(side).selected) {
+                            AppStore.toggleSelect(side, entry.path)
+                        }
+                    }
                     MenuRow("删除") {
                         menuTarget = null
-                        AppStore.toggleSelect(side, entry.path)
+                        if (entry.path !in AppStore.pane(side).selected) {
+                            AppStore.toggleSelect(side, entry.path)
+                        }
                         deleteSide = side
-                    }
-                    if (entry.isDir) {
-                        MenuRow("进入") { menuTarget = null; AppStore.open(side, entry) }
                     }
                 }
             },
@@ -321,10 +348,57 @@ private fun MenuRow(text: String, onClick: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FilePane(side: Side, modifier: Modifier = Modifier) {
+private fun FilePane(
+    side: Side,
+    modifier: Modifier = Modifier,
+    onRequestMenu: (Side, FileEntry) -> Unit,
+) {
     val state: PaneState = if (side == Side.LEFT) AppStore.left else AppStore.right
     val isActive = AppStore.active == side
     val context = LocalContext.current
+
+    // ---- 横向滑动框选 ----
+    // 行在窗口中的纵向范围，用于把手指位置换算成「划过哪一行」。
+    // 用普通 HashMap 而不是 State：这份数据只在手势回调里读取，
+    // 若用可观察集合会在布局阶段反复失效，导致重组死循环。
+    val rowBounds = remember(state.kind, state.path) {
+        HashMap<String, ClosedFloatingPointRange<Float>>()
+    }
+    var swipeAnchor by remember(state.kind, state.path) { mutableStateOf<String?>(null) }
+    var swipeBase by remember(state.kind, state.path) { mutableStateOf<Set<String>>(emptySet()) }
+    var swipeAdd by remember(state.kind, state.path) { mutableStateOf(true) }
+
+    fun startSwipe(entry: FileEntry) {
+        val base = state.selected
+        swipeBase = base
+        swipeAnchor = entry.path
+        // 起点已选中 → 本次滑动为取消；未选中 → 为添加
+        swipeAdd = entry.path !in base
+        AppStore.active = side
+        AppStore.setSelection(
+            side,
+            if (swipeAdd) base + entry.path else base - entry.path
+        )
+    }
+
+    fun moveSwipe(absY: Float) {
+        val anchor = swipeAnchor ?: return
+        val target = rowBounds.entries
+            .firstOrNull { absY >= it.value.start && absY <= it.value.endInclusive }
+            ?.key ?: return
+        val entries = state.entries
+        val ai = entries.indexOfFirst { it.path == anchor }
+        val ci = entries.indexOfFirst { it.path == target }
+        if (ai < 0 || ci < 0) return
+        val lo = minOf(ai, ci)
+        val hi = maxOf(ai, ci)
+        val range = entries.subList(lo, hi + 1).map { it.path }.toSet()
+        AppStore.setSelection(side, if (swipeAdd) swipeBase + range else swipeBase - range)
+    }
+
+    fun endSwipe() {
+        swipeAnchor = null
+    }
 
     Column(
         modifier
@@ -421,6 +495,12 @@ private fun FilePane(side: Side, modifier: Modifier = Modifier) {
                         isLocal = state.kind == PaneKind.LOCAL,
                         selected = entry.path in state.selected,
                         selectMode = state.selectMode,
+                        onBounds = { top, bottom ->
+                            rowBounds[entry.path] = top..bottom
+                        },
+                        onSwipeStart = { startSwipe(entry) },
+                        onSwipeMove = { y -> moveSwipe(y) },
+                        onSwipeEnd = { endSwipe() },
                         onClick = {
                             AppStore.active = side
                             if (state.selectMode) AppStore.toggleSelect(side, entry.path)
@@ -429,7 +509,7 @@ private fun FilePane(side: Side, modifier: Modifier = Modifier) {
                         },
                         onLongClick = {
                             AppStore.active = side
-                            AppStore.toggleSelect(side, entry.path)
+                            onRequestMenu(side, entry)
                         },
                     )
                 }
@@ -445,16 +525,39 @@ private fun EntryRow(
     isLocal: Boolean,
     selected: Boolean,
     selectMode: Boolean,
+    onBounds: (top: Float, bottom: Float) -> Unit,
+    onSwipeStart: () -> Unit,
+    onSwipeMove: (absY: Float) -> Unit,
+    onSwipeEnd: () -> Unit,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
+    // 用数组当可变容器，避免每次布局都触发重组
+    val myTop = remember { floatArrayOf(0f) }
     Row(
         Modifier
             .fillMaxWidth()
+            .onGloballyPositioned {
+                val b = it.boundsInWindow()
+                myTop[0] = b.top
+                onBounds(b.top, b.bottom)
+            }
             .background(
                 if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent
             )
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .pointerInput(entry.path) {
+                // 横向滑动 = 区间框选（垂直方向仍交给列表滚动，互不干扰）
+                detectHorizontalDragGestures(
+                    onDragStart = { onSwipeStart() },
+                    onDragEnd = { onSwipeEnd() },
+                    onDragCancel = { onSwipeEnd() },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        onSwipeMove(myTop[0] + change.position.y)
+                    },
+                )
+            }
             .padding(horizontal = 6.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
