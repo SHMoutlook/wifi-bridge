@@ -64,6 +64,10 @@ object AppStore {
         private set
     var connecting by mutableStateOf(false)
         private set
+
+    /** 是否已进入文件管理界面。为 false 时显示连接页 */
+    var browsing by mutableStateOf(false)
+        private set
     var toast by mutableStateOf<String?>(null)
 
     var left by mutableStateOf(PaneState(PaneKind.LOCAL, ""))
@@ -113,6 +117,7 @@ object AppStore {
                     refresh(Side.LEFT)
                 }
                 consumePendingLocate()
+                browsing = true
                 onDone(true)
             } catch (e: Exception) {
                 api?.shutdown()
@@ -132,7 +137,24 @@ object AppStore {
         api = null
         engine = null
         remote = null
-        right = PaneState(PaneKind.REMOTE, "")
+        // 断开后右侧栏退回本机，避免留下一个点不动的「电脑」栏
+        right = PaneState(PaneKind.LOCAL, LocalFs.primaryRoot())
+        refresh(Side.RIGHT)
+    }
+
+    /** 回到连接页 */
+    fun backToConnect() {
+        browsing = false
+    }
+
+    /** 不连电脑，直接用本机文件管理：左右两栏都是本机 */
+    fun enterLocalOnly() {
+        browsing = true
+        left = PaneState(PaneKind.LOCAL, LocalFs.primaryRoot())
+        right = PaneState(PaneKind.LOCAL, LocalFs.primaryRoot())
+        refresh(Side.LEFT)
+        refresh(Side.RIGHT)
+        consumePendingLocate()
     }
 
     // ------------------------------------------------------------ 栏位操作
@@ -552,9 +574,9 @@ object AppStore {
     /** 定位到文件所在目录并选中它 */
     fun locateLocal(files: List<File>) {
         if (files.isEmpty()) return
-        if (remote == null) {
+        if (!browsing && remote == null) {
             pendingLocate = files
-            toast = "已收到 ${files.size} 个文件，连接电脑后自动定位"
+            toast = "已收到 ${files.size} 个文件，进入文件管理后自动定位"
             return
         }
         applyLocate(files)

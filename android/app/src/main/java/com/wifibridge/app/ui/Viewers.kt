@@ -280,47 +280,6 @@ fun AudioPlayerDialog(file: File, onDismiss: () -> Unit) {
                 return@Column
             }
 
-            // 大号播放/暂停键
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .size(72.dp)
-                    .clickable { toggle() },
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (playing) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Box(
-                                Modifier
-                                    .size(6.dp, 24.dp)
-                                    .background(
-                                        MaterialTheme.colorScheme.onPrimary,
-                                        RoundedCornerShape(1.dp)
-                                    )
-                            )
-                            Box(
-                                Modifier
-                                    .size(6.dp, 24.dp)
-                                    .background(
-                                        MaterialTheme.colorScheme.onPrimary,
-                                        RoundedCornerShape(1.dp)
-                                    )
-                            )
-                        }
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.PlayArrow,
-                            contentDescription = "播放",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(40.dp),
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-
             Slider(
                 value = position.toFloat(),
                 onValueChange = {
@@ -351,9 +310,58 @@ fun AudioPlayerDialog(file: File, onDismiss: () -> Unit) {
 
             Spacer(Modifier.height(10.dp))
 
-            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 TextButton(onClick = { seekBy(-15000) }) { Text("−15s", fontSize = 13.sp) }
+                Spacer(Modifier.width(16.dp))
+                PlayPauseButton(playing) { toggle() }
+                Spacer(Modifier.width(16.dp))
                 TextButton(onClick = { seekBy(15000) }) { Text("+15s", fontSize = 13.sp) }
+            }
+        }
+    }
+}
+
+/** 圆形播放/暂停键。Material 核心图标集没有 Pause，暂停态用两根竖条画出来 */
+@Composable
+private fun PlayPauseButton(playing: Boolean, onClick: () -> Unit) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier
+            .size(64.dp)
+            .clickable { onClick() },
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (playing) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        Modifier
+                            .size(6.dp, 22.dp)
+                            .background(
+                                MaterialTheme.colorScheme.onPrimary,
+                                RoundedCornerShape(1.dp)
+                            )
+                    )
+                    Box(
+                        Modifier
+                            .size(6.dp, 22.dp)
+                            .background(
+                                MaterialTheme.colorScheme.onPrimary,
+                                RoundedCornerShape(1.dp)
+                            )
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = "播放",
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(36.dp),
+                )
             }
         }
     }

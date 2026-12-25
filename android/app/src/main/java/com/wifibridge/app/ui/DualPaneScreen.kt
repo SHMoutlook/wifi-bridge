@@ -97,7 +97,11 @@ fun speedText(bps: Long): String = when {
 }
 
 @Composable
-fun DualPaneScreen(onDisconnect: () -> Unit, onOpenSettings: () -> Unit) {
+fun DualPaneScreen(
+    onDisconnect: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onConnect: () -> Unit,
+) {
     val context = LocalContext.current
     var menuTarget by remember { mutableStateOf<Pair<Side, FileEntry>?>(null) }
     var renameTarget by remember { mutableStateOf<Pair<Side, FileEntry>?>(null) }
@@ -140,19 +144,23 @@ fun DualPaneScreen(onDisconnect: () -> Unit, onOpenSettings: () -> Unit) {
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = AppStore.remote?.deviceName ?: "未连接",
+                        text = AppStore.remote?.deviceName ?: "本机文件",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = AppStore.remote?.let { "${it.host}:${it.port}" } ?: "",
+                        text = AppStore.remote?.let { "${it.host}:${it.port}" } ?: "未连接电脑",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                TextButton(onClick = onDisconnect) { Text("断开", fontSize = 12.sp) }
+                if (AppStore.remote == null) {
+                    TextButton(onClick = onConnect) { Text("连接电脑", fontSize = 12.sp) }
+                } else {
+                    TextButton(onClick = onDisconnect) { Text("断开", fontSize = 12.sp) }
+                }
                 TextButton(onClick = { AppStore.apkPicker = true }) { Text("APK", fontSize = 12.sp) }
                 IconButton(onClick = onOpenSettings) {
                     Icon(Icons.Filled.Settings, contentDescription = "设置", modifier = Modifier.size(20.dp))

@@ -56,7 +56,7 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 @Composable
-fun ConnectScreen() {
+fun ConnectScreen(onSkipLocal: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -98,7 +98,14 @@ fun ConnectScreen() {
                 modifier = Modifier.padding(top = 4.dp),
             )
 
-            Spacer(Modifier.height(24.dp))
+            TextButton(
+                onClick = onSkipLocal,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+            ) {
+                Text("不连电脑，只管理本机文件 →", fontSize = 12.sp)
+            }
+
+            Spacer(Modifier.height(20.dp))
 
             Button(
                 onClick = {

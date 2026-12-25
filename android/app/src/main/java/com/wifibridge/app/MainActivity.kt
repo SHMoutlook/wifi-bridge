@@ -30,15 +30,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             WiFiBridgeTheme {
                 var showSettings by remember { mutableStateOf(false) }
-                val remote = AppStore.remote
 
-                if (remote == null) {
-                    ConnectScreen()
-                } else {
+                if (AppStore.browsing) {
                     DualPaneScreen(
                         onDisconnect = { AppStore.disconnect() },
                         onOpenSettings = { showSettings = true },
+                        onConnect = { AppStore.backToConnect() },
                     )
+                } else {
+                    ConnectScreen(onSkipLocal = { AppStore.enterLocalOnly() })
                 }
 
                 if (showSettings) {
