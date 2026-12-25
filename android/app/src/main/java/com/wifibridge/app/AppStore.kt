@@ -528,6 +528,7 @@ object AppStore {
     var textViewer by mutableStateOf<File?>(null)
     var imageViewer by mutableStateOf<File?>(null)
     var audioPlayer by mutableStateOf<File?>(null)
+    var apkInfoFile by mutableStateOf<File?>(null)
     var apkPicker by mutableStateOf(false)
 
     /** 未连接电脑时先记住要定位的文件，连接成功后自动跳过去 */
@@ -548,7 +549,7 @@ object AppStore {
             FileKind.TEXT -> textViewer = file
             FileKind.IMAGE -> imageViewer = file
             FileKind.AUDIO -> audioPlayer = file
-            FileKind.APK -> install(context, file)
+            FileKind.APK -> apkInfoFile = file
             else -> openWith(context, file)
         }
     }

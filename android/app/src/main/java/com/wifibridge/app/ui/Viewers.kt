@@ -1,5 +1,6 @@
 package com.wifibridge.app.ui
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaPlayer
 import androidx.compose.foundation.Image
@@ -26,7 +27,9 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -373,6 +376,134 @@ private fun timeText(ms: Int): String {
     val m = total / 60
     val s = total % 60
     return (if (m < 10) "0$m" else "$m") + ":" + (if (s < 10) "0$s" else "$s")
+}
+
+/** APK 详情：先看信息，确认后再跳系统安装器 */
+@Composable
+fun ApkInfoDialog(file: File, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var details by remember(file) { mutableStateOf<com.wifibridge.app.local.ApkDetails?>(null) }
+    var icon by remember(file) { mutableStateOf<ImageBitmap?>(null) }
+    var error by remember(file) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(file) {
+        try {
+            val pack = withContext(Dispatchers.IO) {
+                val d = com.wifibridge.app.local.ApkInspector.read(context, file)
+                var bmp: ImageBitmap? = null
+                try {
+                    val pm = context.packageManager
+                    val ai = pm.getPackageArchiveInfo(file.absolutePath, 0)?.applicationInfo
+                    if (ai != null) {
+                        ai.sourceDir = file.absolutePath
+                        ai.publicSourceDir = file.absolutePath
+                        bmp = ai.loadIcon(pm)
+                            .toBitmap(96, 96, Bitmap.Config.ARGB_8888)
+                            .asImageBitmap()
+                    }
+                } catch (e: Exception) {
+                }
+                d to bmp
+            }
+            details = pack.first
+            icon = pack.second
+            if (pack.first == null) error = "无法解析这个安装包"
+        } catch (e: Exception) {
+            error = e.message ?: "解析失败"
+        }
+    }
+
+    ShellDialog(title = file.name, onDismiss = onDismiss, heightFraction = 0.72f) {
+        val d = details
+        when {
+            error != null -> Text(error ?: "", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+            d == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("解析中…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            else -> Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val bmp = icon
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = null,
+                            modifier = Modifier.size(48.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            d.label,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            d.pkg,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                InfoLine("版本", "${d.versionName} (${d.versionCode})")
+                InfoLine("大小", sizeText(d.size))
+                InfoLine("最低系统", "Android ${com.wifibridge.app.local.ApkInspector.androidName(d.minSdk)}")
+                InfoLine("目标系统", "Android ${com.wifibridge.app.local.ApkInspector.androidName(d.targetSdk)}")
+                if (d.installed) {
+                    InfoLine(
+                        "已安装",
+                        (d.installedVersionName ?: "") +
+                            (if (d.isUpgrade) "  → 可升级" else "  → 同版本或更高"),
+                    )
+                } else {
+                    InfoLine("状态", "未安装")
+                }
+
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = {
+                        AppStore.install(context, file)
+                        onDismiss()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (d.isUpgrade) "升级安装" else "安装", fontSize = 13.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoLine(key: String, value: String) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+    ) {
+        Text(
+            key,
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(72.dp),
+        )
+        Text(
+            value,
+            fontSize = 11.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+    }
 }
 
 // ------------------------------------------------------------ 提取安装包

@@ -319,6 +319,7 @@ fun DualPaneScreen(
     AppStore.textViewer?.let { file -> TextViewerDialog(file) { AppStore.textViewer = null } }
     AppStore.imageViewer?.let { file -> ImageViewerDialog(file) { AppStore.imageViewer = null } }
     AppStore.audioPlayer?.let { file -> AudioPlayerDialog(file) { AppStore.audioPlayer = null } }
+    AppStore.apkInfoFile?.let { file -> ApkInfoDialog(file) { AppStore.apkInfoFile = null } }
 
     // ---- 提取安装包 ----
     if (AppStore.apkPicker) {
@@ -368,6 +369,15 @@ private fun FilePane(
     var swipeBase by remember(state.kind, state.path) { mutableStateOf<Set<String>>(emptySet()) }
     var swipeAdd by remember(state.kind, state.path) { mutableStateOf(true) }
 
+    // 横滑时整栏跟随手指轻微位移，松手回弹——和拉伸回弹用同一套手感参数
+    var swipeTarget by remember { mutableStateOf(0f) }
+    val swipeAnim = animateFloatAsState(
+        targetValue = swipeTarget,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow),
+        label = "swipeOffset",
+    )
+    val maxSwipePx = 64f
+
     fun startSwipe(entry: FileEntry) {
         val base = state.selected
         swipeBase = base
@@ -381,7 +391,8 @@ private fun FilePane(
         )
     }
 
-    fun moveSwipe(absY: Float) {
+    fun moveSwipe(absY: Float, dx: Float) {
+        swipeTarget = (swipeTarget + dx * 0.45f).coerceIn(-maxSwipePx, maxSwipePx)
         val anchor = swipeAnchor ?: return
         val target = rowBounds.entries
             .firstOrNull { absY >= it.value.start && absY <= it.value.endInclusive }
@@ -398,6 +409,7 @@ private fun FilePane(
 
     fun endSwipe() {
         swipeAnchor = null
+        swipeTarget = 0f
     }
 
     Column(
@@ -488,7 +500,12 @@ private fun FilePane(
                 Text("空目录", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
-            LazyColumn(Modifier.fillMaxSize().elasticOverscroll()) {
+            LazyColumn(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { translationX = swipeAnim.value }
+                    .elasticOverscroll()
+            ) {
                 items(state.entries, key = { it.path }) { entry ->
                     EntryRow(
                         entry = entry,
@@ -499,7 +516,7 @@ private fun FilePane(
                             rowBounds[entry.path] = top..bottom
                         },
                         onSwipeStart = { startSwipe(entry) },
-                        onSwipeMove = { y -> moveSwipe(y) },
+                        onSwipeMove = { y, dx -> moveSwipe(y, dx) },
                         onSwipeEnd = { endSwipe() },
                         onClick = {
                             AppStore.active = side
@@ -527,7 +544,7 @@ private fun EntryRow(
     selectMode: Boolean,
     onBounds: (top: Float, bottom: Float) -> Unit,
     onSwipeStart: () -> Unit,
-    onSwipeMove: (absY: Float) -> Unit,
+    onSwipeMove: (absY: Float, dx: Float) -> Unit,
     onSwipeEnd: () -> Unit,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -552,9 +569,9 @@ private fun EntryRow(
                     onDragStart = { onSwipeStart() },
                     onDragEnd = { onSwipeEnd() },
                     onDragCancel = { onSwipeEnd() },
-                    onHorizontalDrag = { change, _ ->
+                    onHorizontalDrag = { change, dragAmount ->
                         change.consume()
-                        onSwipeMove(myTop[0] + change.position.y)
+                        onSwipeMove(myTop[0] + change.position.y, dragAmount)
                     },
                 )
             }
