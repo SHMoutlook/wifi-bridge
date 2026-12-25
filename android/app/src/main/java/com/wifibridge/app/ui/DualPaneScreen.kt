@@ -153,6 +153,7 @@ fun DualPaneScreen(onDisconnect: () -> Unit, onOpenSettings: () -> Unit) {
                     )
                 }
                 TextButton(onClick = onDisconnect) { Text("断开", fontSize = 12.sp) }
+                TextButton(onClick = { AppStore.apkPicker = true }) { Text("APK", fontSize = 12.sp) }
                 IconButton(onClick = onOpenSettings) {
                     Icon(Icons.Filled.Settings, contentDescription = "设置", modifier = Modifier.size(20.dp))
                 }
@@ -190,6 +191,16 @@ fun DualPaneScreen(onDisconnect: () -> Unit, onOpenSettings: () -> Unit) {
             title = { Text(entry.name, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             text = {
                 Column {
+                    if (!entry.isDir) {
+                        MenuRow("打开") {
+                            menuTarget = null
+                            AppStore.activateFile(context, side, entry)
+                        }
+                        MenuRow("用其他应用打开") {
+                            menuTarget = null
+                            AppStore.openWith(context, java.io.File(entry.path))
+                        }
+                    }
                     MenuRow("重命名") {
                         menuTarget = null
                         renameText = entry.name
@@ -271,6 +282,21 @@ fun DualPaneScreen(onDisconnect: () -> Unit, onOpenSettings: () -> Unit) {
             dismissButton = { TextButton(onClick = { deleteSide = null }) { Text("取消") } },
         )
     }
+
+    // ---- 内置查看器 / 播放器 ----
+    AppStore.textViewer?.let { file -> TextViewerDialog(file) { AppStore.textViewer = null } }
+    AppStore.imageViewer?.let { file -> ImageViewerDialog(file) { AppStore.imageViewer = null } }
+    AppStore.audioPlayer?.let { file -> AudioPlayerDialog(file) { AppStore.audioPlayer = null } }
+
+    // ---- 提取安装包 ----
+    if (AppStore.apkPicker) {
+        val dest = if (AppStore.left.kind == PaneKind.LOCAL && AppStore.left.path.isNotEmpty()) {
+            AppStore.left.path
+        } else {
+            LocalFs.primaryRoot()
+        }
+        ApkExportDialog(dest) { AppStore.apkPicker = false }
+    }
 }
 
 @Composable
@@ -288,6 +314,7 @@ private fun MenuRow(text: String, onClick: () -> Unit) {
 private fun FilePane(side: Side, modifier: Modifier = Modifier) {
     val state: PaneState = if (side == Side.LEFT) AppStore.left else AppStore.right
     val isActive = AppStore.active == side
+    val context = LocalContext.current
 
     Column(
         modifier
@@ -387,7 +414,7 @@ private fun FilePane(side: Side, modifier: Modifier = Modifier) {
                             AppStore.active = side
                             if (state.selectMode) AppStore.toggleSelect(side, entry.path)
                             else if (entry.isDir) AppStore.open(side, entry)
-                            else AppStore.toggleSelect(side, entry.path)
+                            else AppStore.activateFile(context, side, entry)
                         },
                         onLongClick = {
                             AppStore.active = side

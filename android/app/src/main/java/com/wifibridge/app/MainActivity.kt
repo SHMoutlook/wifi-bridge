@@ -1,6 +1,7 @@
 package com.wifibridge.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -48,6 +49,15 @@ class MainActivity : ComponentActivity() {
 
         askNotificationPermission()
         AppStore.checkUpdate(this, silent = true)
+
+        // 只在首次创建时处理外部分享，避免界面重建时重复定位
+        if (savedInstanceState == null) AppStore.handleSharedIntent(this, intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        AppStore.handleSharedIntent(this, intent)
     }
 
     private fun askNotificationPermission() {

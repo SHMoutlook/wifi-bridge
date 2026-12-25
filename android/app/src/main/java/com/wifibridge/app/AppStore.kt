@@ -1,6 +1,7 @@
 package com.wifibridge.app
 
 import android.content.Context
+import android.content.Intent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -11,7 +12,10 @@ import com.wifibridge.app.data.RemoteInfo
 import com.wifibridge.app.data.Side
 import com.wifibridge.app.data.TransferItem
 import com.wifibridge.app.data.TransferState
+import com.wifibridge.app.local.FileKind
+import com.wifibridge.app.local.FileKinds
 import com.wifibridge.app.local.LocalFs
+import com.wifibridge.app.local.ShareReceiver
 import com.wifibridge.app.net.ApiClient
 import com.wifibridge.app.transfer.TransferEngine
 import com.wifibridge.app.transfer.TransferJob
@@ -108,6 +112,7 @@ object AppStore {
                     left = PaneState(PaneKind.LOCAL, LocalFs.primaryRoot())
                     refresh(Side.LEFT)
                 }
+                consumePendingLocate()
                 onDone(true)
             } catch (e: Exception) {
                 api?.shutdown()
@@ -244,7 +249,7 @@ object AppStore {
     fun toggleSelect(side: Side, path: String) {
         update(side) {
             val selected = if (path in it.selected) it.selected - path else it.selected + path
-            it.copy(selected = selected, selectMode = selected.isNotEmpty() || it.selectMode)
+            it.copy(selected = selected, selectMode = selected.isNotEmpty())
         }
     }
 
@@ -486,6 +491,95 @@ object AppStore {
     fun applyConcurrency(value: Int) {
         concurrency = value
         prefs.concurrency = value
+    }
+
+    // ------------------------------------------------------------ 打开文件
+
+    /** 待展示的查看器目标，由界面消费 */
+    var textViewer by mutableStateOf<File?>(null)
+    var imageViewer by mutableStateOf<File?>(null)
+    var audioPlayer by mutableStateOf<File?>(null)
+    var apkPicker by mutableStateOf(false)
+
+    /** 未连接电脑时先记住要定位的文件，连接成功后自动跳过去 */
+    private var pendingLocate: List<File>? = null
+
+    /** 点击文件：按类型用内置查看器打开；APK 直接拉起安装器 */
+    fun activateFile(context: Context, side: Side, entry: FileEntry) {
+        if (pane(side).kind == PaneKind.REMOTE) {
+            toast = "远程文件请先下载到手机再打开"
+            return
+        }
+        val file = File(entry.path)
+        if (!file.exists()) {
+            toast = "文件不存在"
+            return
+        }
+        when (FileKinds.of(entry.name)) {
+            FileKind.TEXT -> textViewer = file
+            FileKind.IMAGE -> imageViewer = file
+            FileKind.AUDIO -> audioPlayer = file
+            FileKind.APK -> install(context, file)
+            else -> openWith(context, file)
+        }
+    }
+
+    fun install(context: Context, file: File) {
+        try {
+            FileKinds.install(context, file)
+        } catch (e: Exception) {
+            toast = "无法安装：${e.message}"
+        }
+    }
+
+    fun openWith(context: Context, file: File) {
+        try {
+            FileKinds.openWith(context, file)
+        } catch (e: Exception) {
+            toast = "没有可以打开这类文件的应用"
+        }
+    }
+
+    /** 处理其他应用「分享 / 打开方式」传进来的文件 */
+    fun handleSharedIntent(context: Context, intent: Intent?) {
+        if (intent == null) return
+        scope.launch {
+            val files = withContext(Dispatchers.IO) { ShareReceiver.resolve(context, intent) }
+            if (files.isNotEmpty()) locateLocal(files)
+        }
+    }
+
+    /** 定位到文件所在目录并选中它 */
+    fun locateLocal(files: List<File>) {
+        if (files.isEmpty()) return
+        if (remote == null) {
+            pendingLocate = files
+            toast = "已收到 ${files.size} 个文件，连接电脑后自动定位"
+            return
+        }
+        applyLocate(files)
+    }
+
+    private fun applyLocate(files: List<File>) {
+        val first = files.first()
+        active = Side.LEFT
+        if (left.kind != PaneKind.LOCAL) setKind(Side.LEFT, PaneKind.LOCAL)
+        val dir = first.parent ?: LocalFs.primaryRoot()
+        update(Side.LEFT) {
+            it.copy(
+                path = dir,
+                selected = files.map { f -> f.absolutePath }.toSet(),
+                selectMode = false,
+            )
+        }
+        refresh(Side.LEFT)
+        toast = if (files.size > 1) "已定位（共 ${files.size} 个文件）" else "已定位：${first.name}"
+    }
+
+    fun consumePendingLocate() {
+        val pending = pendingLocate ?: return
+        pendingLocate = null
+        applyLocate(pending)
     }
 
     // ------------------------------------------------------------ 自更新

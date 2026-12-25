@@ -2,4 +2,7 @@
 <paths>
     <!-- 更新包下载到应用私有外部目录，安装时通过 FileProvider 授权读取 -->
     <external-files-path name="update" path="update/" />
+    <!-- 任意位置的本地文件（含外部存储）需要能生成临时授权 URI，
+         用于「安装 APK」和「用其他应用打开」。授权只在单次 Intent 内有效。 -->
+    <external-path name="storage" path="." />
 </paths>
