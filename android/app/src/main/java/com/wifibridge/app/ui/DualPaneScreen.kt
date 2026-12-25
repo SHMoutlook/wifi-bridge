@@ -141,6 +141,10 @@ fun DualPaneScreen(
         }
     }
 
+    // 记住两栏各自停留的目录，下次打开自动回到这里
+    LaunchedEffect(AppStore.left.path, AppStore.left.kind) { AppStore.persistPath(Side.LEFT) }
+    LaunchedEffect(AppStore.right.path, AppStore.right.kind) { AppStore.persistPath(Side.RIGHT) }
+
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -192,7 +196,6 @@ fun DualPaneScreen(
                 FilePane(Side.RIGHT, Modifier.weight(1f), onRequestMenu = { s, e -> menuTarget = s to e })
             }
 
-            UpdateBar()
             TransferStrip()
 
             // 只有选中文件时才出现的操作栏
@@ -369,6 +372,7 @@ fun DualPaneScreen(
     AppStore.imageViewer?.let { file -> ImageViewerDialog(file) { AppStore.imageViewer = null } }
     AppStore.audioPlayer?.let { file -> AudioPlayerDialog(file) { AppStore.audioPlayer = null } }
     AppStore.apkInfoFile?.let { file -> ApkInfoDialog(file) { AppStore.apkInfoFile = null } }
+    if (AppStore.updateDialog) UpdateDialog()
 
     // ---- 提取安装包 ----
     if (AppStore.apkPicker) {
@@ -920,10 +924,76 @@ private fun SelectionBar(
     }
 }
 
+/** 发现新版本时弹窗提示，不再常驻底部挡内容 */
+@Composable
+private fun UpdateDialog() {
+    val context = LocalContext.current
+    val info = AppStore.updateInfo ?: return
+    val downloading = AppStore.updateDownloading
+
+    AlertDialog(
+        onDismissRequest = { if (!downloading) AppStore.updateDialog = false },
+        title = {
+            Text(
+                "发现新版本 v${info.version}",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        },
+        text = {
+            Column {
+                if (downloading) {
+                    Text(
+                        "正在下载 ${(AppStore.updateProgress * 100).toInt()}%",
+                        fontSize = 12.sp,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = AppStore.updateProgress,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    Text(
+                        "当前版本 ${com.wifibridge.app.update.UpdateChecker.currentVersion(context)}",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text("点击更新会下载新版本，然后弹出系统安装确认。", fontSize = 11.sp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { AppStore.downloadUpdate(context) },
+                enabled = !downloading,
+            ) {
+                Text(if (downloading) "下载中…" else "更新", fontSize = 12.sp)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = { AppStore.updateDialog = false },
+                enabled = !downloading,
+            ) {
+                Text("以后再说", fontSize = 12.sp)
+            }
+        },
+    )
+}
+
 /** 可拖到任意位置的悬浮球：复制 / 移动到另一栏 */
 @Composable
 private fun TransferBall(modifier: Modifier = Modifier) {
-    var offset by remember { mutableStateOf(Offset.Zero) }
+    // 从上次停的位置继续
+    var offset by remember {
+        mutableStateOf(
+            Offset(
+                AppStore.ballX.coerceIn(-900f, 900f),
+                AppStore.ballY.coerceIn(-1200f, 1200f),
+            )
+        )
+    }
     var menu by remember { mutableStateOf(false) }
     val hasSel = AppStore.pane(AppStore.active).selected.isNotEmpty()
 
@@ -945,7 +1015,10 @@ private fun TransferBall(modifier: Modifier = Modifier) {
                             moved += drag.getDistance()
                             offset += drag
                         },
-                        onDragEnd = { if (moved < 10f) menu = true },
+                        onDragEnd = {
+                            AppStore.saveBall(offset.x, offset.y)
+                            if (moved < 10f) menu = true
+                        },
                         onDragCancel = { },
                     )
                 },

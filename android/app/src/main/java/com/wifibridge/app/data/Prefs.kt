@@ -30,4 +30,32 @@ class Prefs(context: Context) {
     var concurrency: Int
         get() = sp.getInt("concurrency", 4)
         set(value) = sp.edit().putInt("concurrency", value).apply()
+
+    /** 悬浮球上次停的位置 */
+    var ballX: Float
+        get() = sp.getFloat("ballX", 0f)
+        set(value) = sp.edit().putFloat("ballX", value).apply()
+
+    var ballY: Float
+        get() = sp.getFloat("ballY", 0f)
+        set(value) = sp.edit().putFloat("ballY", value).apply()
+
+    /** 上次停留的目录（本机） */
+    var leftPath: String
+        get() = sp.getString("leftPath", "") ?: ""
+        set(value) = sp.edit().putString("leftPath", value).apply()
+
+    var rightPath: String
+        get() = sp.getString("rightPath", "") ?: ""
+        set(value) = sp.edit().putString("rightPath", value).apply()
+
+    /** 打开就自动连上次的电脑 */
+    var autoConnect: Boolean
+        get() = sp.getBoolean("autoConnect", true)
+        set(value) = sp.edit().putBoolean("autoConnect", value).apply()
+
+    /** 打开就检查更新并弹窗 */
+    var autoCheckUpdate: Boolean
+        get() = sp.getBoolean("autoCheckUpdate", true)
+        set(value) = sp.edit().putBoolean("autoCheckUpdate", value).apply()
 }

@@ -93,11 +93,49 @@ object AppStore {
         val p = Prefs(context.applicationContext)
         prefs = p
         concurrency = p.concurrency
-        left = PaneState(PaneKind.LOCAL, LocalFs.primaryRoot())
-        right = PaneState(PaneKind.LOCAL, LocalFs.primaryRoot())
+        left = PaneState(PaneKind.LOCAL, startPath(p.leftPath))
+        right = PaneState(PaneKind.LOCAL, startPath(p.rightPath))
         browsing = true
+        autoCheckUpdate = p.autoCheckUpdate
         refresh(Side.LEFT)
         refresh(Side.RIGHT)
+        // 能连就自动连上次那台电脑，不用再手动点
+        if (p.autoConnect && p.lastToken.isNotEmpty() && p.lastHost.isNotEmpty()) {
+            val cached = RemoteInfo(
+                deviceName = "",
+                version = "",
+                platform = "",
+                chunkSize = 4L * 1024 * 1024,
+                readOnly = false,
+                host = p.lastHost,
+                port = p.lastPort,
+                token = p.lastToken,
+            )
+            connect(cached) { ok ->
+                if (ok) {
+                    setKind(Side.RIGHT, PaneKind.REMOTE)
+                    refresh(Side.RIGHT)
+                }
+            }
+        }
+    }
+
+    private fun startPath(saved: String): String =
+        if (saved.isNotEmpty() && java.io.File(saved).isDirectory) saved else LocalFs.primaryRoot()
+
+    /** 记住每栏当前所在目录，下次打开直接回到这里 */
+    fun persistPath(side: Side) {
+        val s = pane(side)
+        if (s.kind != PaneKind.LOCAL) return
+        if (side == Side.LEFT) prefs.leftPath = s.path else prefs.rightPath = s.path
+    }
+
+    val ballX: Float get() = prefs.ballX
+    val ballY: Float get() = prefs.ballY
+
+    fun saveBall(x: Float, y: Float) {
+        prefs.ballX = x
+        prefs.ballY = y
     }
 
     // ------------------------------------------------------------ 连接管理
@@ -629,7 +667,11 @@ object AppStore {
     }
 
     /** silent=true 时不打扰用户（启动时后台检查），false 时把结果反馈到界面 */
+    var autoCheckUpdate by mutableStateOf(true)
+    var updateDialog by mutableStateOf(false)
+
     fun checkUpdate(context: Context, silent: Boolean = true) {
+        if (silent && !autoCheckUpdate) return
         if (!UpdateChecker.isConfigured() || updateChecking) {
             if (!silent) updateMessage = "未配置更新仓库"
             return
@@ -640,6 +682,7 @@ object AppStore {
             try {
                 val info = UpdateChecker.check(context)
                 updateInfo = info
+                if (info != null && silent) updateDialog = true
                 if (info == null && !silent) {
                     updateMessage = "已是最新版本 ${UpdateChecker.currentVersion(context)}"
                 }

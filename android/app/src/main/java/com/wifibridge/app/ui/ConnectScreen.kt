@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -451,6 +452,24 @@ fun SettingsDialog(onDismiss: () -> Unit) {
                 ReverseShareCard()
 
                 Spacer(Modifier.height(14.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("自动检查更新", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            "打开应用时检查，有新版就弹窗提示",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = AppStore.autoCheckUpdate,
+                        onCheckedChange = {
+                            AppStore.autoCheckUpdate = it
+                            AppStore.prefs.autoCheckUpdate = it
+                        },
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("版本", fontSize = 13.sp, fontWeight = FontWeight.Medium)
