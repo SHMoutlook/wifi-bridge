@@ -501,7 +501,7 @@ fun DualPaneScreen(
         }
 
         // 上次没传完的任务：下次打开直接提示
-        AppStore.pendingResume?.let { pending ->
+        AppStore.pendingResume?.takeIf { !AppStore.transferRunning }?.let { pending ->
             val connected = AppStore.remote != null
             androidx.compose.material3.AlertDialog(
                 onDismissRequest = { },
@@ -920,7 +920,6 @@ private fun EntryRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .graphicsLayer { translationX = rowOffset.value }
             .onGloballyPositioned {
                 val b = it.boundsInWindow()
                 myTop[0] = b.top

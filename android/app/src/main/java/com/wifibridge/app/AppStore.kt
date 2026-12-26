@@ -490,6 +490,9 @@ object AppStore {
     /** 有值时界面弹「上次传输未完成」对话框 */
     var pendingResume by mutableStateOf<PendingResume?>(null)
 
+    /** 正在传输中：此时不弹续传框，避免重复触发 */
+    var transferRunning by mutableStateOf(false)
+
     /** 把未完成的任务写到磁盘：进程被杀也能在下次启动恢复 */
     private fun writePending(jobs: List<TransferJob>, srcKind: PaneKind, index: Int, count: Int) {
         if (jobs.isEmpty()) {
@@ -559,6 +562,7 @@ object AppStore {
 
     /** 用户点「重传」：从断点继续 */
     fun resumePending() {
+        if (transferRunning) return
         val p = pendingResume ?: return
         clearPending()
         appCtx?.let { com.wifibridge.app.service.TransferService.start(it) }
@@ -583,6 +587,8 @@ object AppStore {
 
     private suspend fun runTransfer(jobs: List<TransferJob>, srcKind: PaneKind) {
         val fileJobs = jobs.filter { !it.isDir }
+        // 先标记进行中，避免刚续传时又弹一次续传框
+        transferRunning = true
         // 先把整批任务落盘：进程被系统清掉也能在下次启动恢复
         writePending(fileJobs, srcKind, 1, fileJobs.size)
         // 先建目录，避免文件写入时目标路径不存在
@@ -596,6 +602,8 @@ object AppStore {
 
         // 逐个文件传：每个文件单独一条进度，完成后才开始下一个
         var index = 0
+        var failed = false
+        transferRunning = true
         for (job in fileJobs) {
             if (engine?.isCancelled == true) throw IllegalStateException("已取消")
             index++
@@ -653,13 +661,15 @@ object AppStore {
             } catch (e: Exception) {
                 // 记下这个文件，重试时从断点继续
                 lastFailed = listOf(job) to srcKind
+                failed = true
                 update(item.done, 0, TransferState.FAILED, e.message ?: "失败")
                 // 不再向外抛：抛出去会变成未捕获异常，直接把应用崩掉
                 break
             }
         }
-        // 整批都成功，清掉待续传记录
-        clearPending()
+        transferRunning = false
+        // 全部成功才清记录；中断则保留，供下次启动续传
+        if (!failed) clearPending()
     }
 
     /** 重试上一次失败的传输：分片已完成的会跳过，等于断点续传 */
