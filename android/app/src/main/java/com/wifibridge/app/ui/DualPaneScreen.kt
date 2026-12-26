@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Checklist
@@ -92,6 +93,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
@@ -161,39 +163,146 @@ fun DualPaneScreen(
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            // 顶部状态栏
+            // 顶部大栏：汉堡菜单 + 返回上级 + 可输入的路径（只显示当前活动栏）
+            var menuOpen by remember { mutableStateOf(false) }
+            var pathEditing by remember { mutableStateOf(false) }
+            var pathDraft by remember { mutableStateOf("") }
+            val topSide = AppStore.active
+            val topPath = AppStore.pane(topSide).path
+
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 2.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = AppStore.remote?.deviceName ?: "本机文件",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                Box {
+                    IconButton(
+                        onClick = { menuOpen = true },
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.Menu,
+                            contentDescription = "菜单",
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(
+                                        AppStore.remote?.deviceName ?: "未连接电脑",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Text(
+                                        AppStore.remote?.let { "${it.host}:${it.port}" }
+                                            ?: "未连接电脑",
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            },
+                            onClick = { },
+                            enabled = false,
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (AppStore.pane(AppStore.active).kind == PaneKind.LOCAL)
+                                        "本栏切到电脑" else "本栏切到手机",
+                                    fontSize = 12.sp,
+                                )
+                            },
+                            onClick = {
+                                menuOpen = false
+                                val cur = AppStore.pane(AppStore.active).kind
+                                AppStore.setKind(
+                                    AppStore.active,
+                                    if (cur == PaneKind.LOCAL) PaneKind.REMOTE else PaneKind.LOCAL,
+                                )
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("刷新", fontSize = 12.sp) },
+                            onClick = {
+                                menuOpen = false
+                                AppStore.refresh(Side.LEFT)
+                                AppStore.refresh(Side.RIGHT)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("提取安装包", fontSize = 12.sp) },
+                            onClick = {
+                                menuOpen = false
+                                AppStore.apkPicker = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("设置", fontSize = 12.sp) },
+                            onClick = {
+                                menuOpen = false
+                                onOpenSettings()
+                            },
+                        )
+                        if (AppStore.remote != null) {
+                            DropdownMenuItem(
+                                text = { Text("断开电脑", fontSize = 12.sp) },
+                                onClick = {
+                                    menuOpen = false
+                                    onDisconnect()
+                                },
+                            )
+                        }
+                    }
+                }
+
+                IconButton(
+                    onClick = { AppStore.up(topSide) },
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.ArrowUpward,
+                        contentDescription = "返回上级",
+                        modifier = Modifier.size(16.dp),
                     )
-                    Text(
-                        text = AppStore.remote?.let { "${it.host}:${it.port}" } ?: "未连接电脑",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                }
+
+                if (pathEditing) {
+                    OutlinedTextField(
+                        value = pathDraft,
+                        onValueChange = { pathDraft = it },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        textStyle = TextStyle(fontSize = 11.sp),
                     )
-                }
-                if (AppStore.remote != null) {
-                    TextButton(onClick = onDisconnect) { Text("断开", fontSize = 12.sp) }
-                }
-                IconButton(onClick = { AppStore.refresh(Side.LEFT); AppStore.refresh(Side.RIGHT) }) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "刷新", modifier = Modifier.size(19.dp))
-                }
-                IconButton(onClick = { folderText = ""; newFolderSide = AppStore.active }) {
-                    Icon(Icons.Filled.Add, contentDescription = "新建文件夹", modifier = Modifier.size(20.dp))
-                }
-                TextButton(onClick = { AppStore.apkPicker = true }) { Text("APK", fontSize = 12.sp) }
-                IconButton(onClick = onOpenSettings) {
-                    Icon(Icons.Filled.Settings, contentDescription = "设置", modifier = Modifier.size(20.dp))
+                    TextButton(onClick = {
+                        val t = pathDraft.trim()
+                        if (t.isNotEmpty()) AppStore.openPath(topSide, t)
+                        pathEditing = false
+                    }) { Text("跳转", fontSize = 11.sp) }
+                    TextButton(onClick = { pathEditing = false }) {
+                        Text("取消", fontSize = 11.sp)
+                    }
+                } else {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clickable {
+                                pathDraft = topPath
+                                pathEditing = true
+                            }
+                            .padding(vertical = 8.dp, horizontal = 4.dp)
+                    ) {
+                        Text(
+                            topPath.ifEmpty { "根目录" },
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    QuickJump(topSide, AppStore.pane(topSide))
                 }
             }
 
@@ -225,6 +334,10 @@ fun DualPaneScreen(
                     renameText = first.name
                     renameTarget = AppStore.active to first
                 }
+            },
+            onNewFolder = {
+                folderText = ""
+                newFolderSide = AppStore.active
             },
         )
         }
@@ -490,42 +603,7 @@ private fun FilePane(
                 )
         )
 
-        // 路径栏：整条都可点，点哪儿都是返回上级
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clickable {
-                    AppStore.active = side
-                    AppStore.up(side)
-                }
-                .padding(start = 7.dp, end = 2.dp, top = 9.dp, bottom = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                Icons.Filled.ArrowUpward,
-                contentDescription = "返回上级",
-                modifier = Modifier.size(14.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = state.path.ifEmpty { "根目录" },
-                fontSize = 9.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            QuickJump(side, state)
-            KindChip(
-                kind = state.kind,
-                onClick = {
-                    AppStore.active = side
-                    val target = if (state.kind == PaneKind.LOCAL) PaneKind.REMOTE else PaneKind.LOCAL
-                    AppStore.setKind(side, target)
-                },
-            )
-        }
+        // 路径栏已上移到顶部大栏，这里只保留分隔线
 
         Box(
             Modifier
@@ -1037,6 +1115,7 @@ private fun TransferBall(
     modifier: Modifier = Modifier,
     onDelete: () -> Unit = {},
     onRename: () -> Unit = {},
+    onNewFolder: () -> Unit = {},
 ) {
     // 从上次停的位置继续
     var offset by remember {
@@ -1069,6 +1148,7 @@ private fun TransferBall(
     if (sel.size == 1) {
         actions.add(Triple(Icons.Filled.Edit, "重命名") { onRename() })
     }
+    actions.add(Triple(Icons.Filled.Add, "新建") { onNewFolder() })
     actions.add(
         Triple(Icons.Filled.Checklist, selLabel) {
             if (allSel) AppStore.setSelection(active, emptySet())
