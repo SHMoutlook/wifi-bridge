@@ -12,6 +12,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -53,6 +55,18 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.List
+import kotlinx.coroutines.launch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -160,107 +174,173 @@ fun DualPaneScreen(
     LaunchedEffect(AppStore.left.path, AppStore.left.kind) { AppStore.persistPath(Side.LEFT) }
     LaunchedEffect(AppStore.right.path, AppStore.right.kind) { AppStore.persistPath(Side.RIGHT) }
 
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet {
+                Spacer(Modifier.height(16.dp))
+                // 未连接时不显示设备信息，只给「连接电脑」
+                if (AppStore.remote != null) {
+                    Column(Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
+                        Text(
+                            AppStore.remote?.deviceName ?: "",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            "${AppStore.remote?.host}:${AppStore.remote?.port}",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                } else {
+                    NavigationDrawerItem(
+                        label = { Text("连接电脑", fontSize = 13.sp) },
+                        icon = {
+                            Icon(
+                                Icons.Filled.Phone,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            AppStore.setKind(AppStore.active, PaneKind.REMOTE)
+                        },
+                    )
+                }
+
+                NavigationDrawerItem(
+                    label = {
+                        Text(
+                            if (AppStore.pane(AppStore.active).kind == PaneKind.LOCAL)
+                                "本栏切到电脑" else "本栏切到手机",
+                            fontSize = 13.sp,
+                        )
+                    },
+                    icon = {
+                        Icon(
+                            Icons.Filled.SwapHoriz,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    selected = false,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        val cur = AppStore.pane(AppStore.active).kind
+                        AppStore.setKind(
+                            AppStore.active,
+                            if (cur == PaneKind.LOCAL) PaneKind.REMOTE else PaneKind.LOCAL,
+                        )
+                    },
+                )
+
+                NavigationDrawerItem(
+                    label = { Text("刷新", fontSize = 13.sp) },
+                    icon = {
+                        Icon(
+                            Icons.Filled.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    selected = false,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        AppStore.refresh(Side.LEFT)
+                        AppStore.refresh(Side.RIGHT)
+                    },
+                )
+
+                NavigationDrawerItem(
+                    label = { Text("提取安装包", fontSize = 13.sp) },
+                    icon = {
+                        Icon(
+                            Icons.Filled.List,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    selected = false,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        AppStore.apkPicker = true
+                    },
+                )
+
+                NavigationDrawerItem(
+                    label = { Text("设置", fontSize = 13.sp) },
+                    icon = {
+                        Icon(
+                            Icons.Filled.Settings,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    selected = false,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        onOpenSettings()
+                    },
+                )
+
+                if (AppStore.remote != null) {
+                    NavigationDrawerItem(
+                        label = { Text("断开电脑", fontSize = 13.sp) },
+                        icon = {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            onDisconnect()
+                        },
+                    )
+                }
+            }
+        },
+    ) {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            // 顶部大栏：汉堡菜单 + 返回上级 + 可输入的路径（只显示当前活动栏）
-            var menuOpen by remember { mutableStateOf(false) }
+            // 顶部大栏：菜单按钮 + 返回上级 + 可输入路径 + 设备类型切换
             var pathEditing by remember { mutableStateOf(false) }
             var pathDraft by remember { mutableStateOf("") }
             val topSide = AppStore.active
-            val topPath = AppStore.pane(topSide).path
+            val topPane = AppStore.pane(topSide)
+            val topPath = topPane.path
 
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 2.dp, vertical = 4.dp),
+                    .height(46.dp)
+                    .padding(horizontal = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box {
-                    IconButton(
-                        onClick = { menuOpen = true },
-                        modifier = Modifier.size(34.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.Menu,
-                            contentDescription = "菜单",
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            text = {
-                                Column {
-                                    Text(
-                                        AppStore.remote?.deviceName ?: "未连接电脑",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                    Text(
-                                        AppStore.remote?.let { "${it.host}:${it.port}" }
-                                            ?: "未连接电脑",
-                                        fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            },
-                            onClick = { },
-                            enabled = false,
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (AppStore.pane(AppStore.active).kind == PaneKind.LOCAL)
-                                        "本栏切到电脑" else "本栏切到手机",
-                                    fontSize = 12.sp,
-                                )
-                            },
-                            onClick = {
-                                menuOpen = false
-                                val cur = AppStore.pane(AppStore.active).kind
-                                AppStore.setKind(
-                                    AppStore.active,
-                                    if (cur == PaneKind.LOCAL) PaneKind.REMOTE else PaneKind.LOCAL,
-                                )
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("刷新", fontSize = 12.sp) },
-                            onClick = {
-                                menuOpen = false
-                                AppStore.refresh(Side.LEFT)
-                                AppStore.refresh(Side.RIGHT)
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("提取安装包", fontSize = 12.sp) },
-                            onClick = {
-                                menuOpen = false
-                                AppStore.apkPicker = true
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("设置", fontSize = 12.sp) },
-                            onClick = {
-                                menuOpen = false
-                                onOpenSettings()
-                            },
-                        )
-                        if (AppStore.remote != null) {
-                            DropdownMenuItem(
-                                text = { Text("断开电脑", fontSize = 12.sp) },
-                                onClick = {
-                                    menuOpen = false
-                                    onDisconnect()
-                                },
-                            )
-                        }
-                    }
+                IconButton(
+                    onClick = { scope.launch { drawerState.open() } },
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.Menu,
+                        contentDescription = "菜单",
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
 
                 IconButton(
                     onClick = { AppStore.up(topSide) },
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.size(36.dp),
                 ) {
                     Icon(
                         Icons.Filled.ArrowUpward,
@@ -270,13 +350,24 @@ fun DualPaneScreen(
                 }
 
                 if (pathEditing) {
-                    OutlinedTextField(
-                        value = pathDraft,
-                        onValueChange = { pathDraft = it },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        textStyle = TextStyle(fontSize = 11.sp),
-                    )
+                    // 用 BasicTextField 而不是 OutlinedTextField：
+                    // 后者最小高度 56dp，一点开整条栏会突然变高
+                    Box(
+                        Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        BasicTextField(
+                            value = pathDraft,
+                            onValueChange = { pathDraft = it },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        )
+                    }
                     TextButton(onClick = {
                         val t = pathDraft.trim()
                         if (t.isNotEmpty()) AppStore.openPath(topSide, t)
@@ -286,23 +377,27 @@ fun DualPaneScreen(
                         Text("取消", fontSize = 11.sp)
                     }
                 } else {
-                    Box(
-                        Modifier
+                    TailEllipsisText(
+                        text = topPath.ifEmpty { "根目录" },
+                        modifier = Modifier
                             .weight(1f)
                             .clickable {
                                 pathDraft = topPath
                                 pathEditing = true
                             }
-                            .padding(vertical = 8.dp, horizontal = 4.dp)
-                    ) {
-                        Text(
-                            topPath.ifEmpty { "根目录" },
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    QuickJump(topSide, AppStore.pane(topSide))
+                            .padding(horizontal = 4.dp, vertical = 12.dp),
+                    )
+                    QuickJump(topSide, topPane)
+                    KindChip(
+                        kind = topPane.kind,
+                        onClick = {
+                            AppStore.setKind(
+                                topSide,
+                                if (topPane.kind == PaneKind.LOCAL) PaneKind.REMOTE
+                                else PaneKind.LOCAL,
+                            )
+                        },
+                    )
                 }
             }
 
@@ -341,6 +436,7 @@ fun DualPaneScreen(
             },
         )
         }
+    }
     }
 
     // ---- 长按菜单 ----
@@ -748,6 +844,36 @@ private fun EntryRow(
 }
 
 /** 快捷定位：电脑侧的下载/文档/桌面，手机侧的下载/相册/文档等 */
+/** 优先显示路径结尾：能放下就完整显示，放不下就把开头换成省略号 */
+@Composable
+private fun TailEllipsisText(text: String, modifier: Modifier = Modifier) {
+    val style = TextStyle(fontSize = 11.sp)
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier) {
+        val maxPx = constraints.maxWidth
+        val shown = remember(text, maxPx) {
+            if (maxPx <= 0) {
+                text
+            } else if (measurer.measure(text, style, maxLines = 1).size.width <= maxPx) {
+                text
+            } else {
+                var out = "…"
+                var k = text.length - 1
+                while (k >= 1) {
+                    val candidate = "…" + text.substring(text.length - k)
+                    if (measurer.measure(candidate, style, maxLines = 1).size.width <= maxPx) {
+                        out = candidate
+                        break
+                    }
+                    k--
+                }
+                out
+            }
+        }
+        Text(shown, style = style, maxLines = 1)
+    }
+}
+
 @Composable
 private fun QuickJump(side: Side, state: PaneState) {
     var open by remember { mutableStateOf(false) }
