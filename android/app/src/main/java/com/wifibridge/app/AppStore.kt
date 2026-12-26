@@ -92,6 +92,7 @@ object AppStore {
         if (prefsRef != null) return
         val p = Prefs(context.applicationContext)
         prefs = p
+        appCtx = context.applicationContext
         concurrency = p.concurrency
         left = PaneState(PaneKind.LOCAL, startPath(p.leftPath))
         right = PaneState(PaneKind.LOCAL, startPath(p.rightPath))
@@ -476,37 +477,20 @@ object AppStore {
 
     private var lastFailed: Pair<List<TransferJob>, PaneKind>? = null
 
+    private var appCtx: Context? = null
+
     private suspend fun executeJobs(jobs: List<TransferJob>, srcKind: PaneKind) {
-        val fileJobs = jobs.filter { !it.isDir }
-        val totalBytes = fileJobs.sumOf { it.size }
-
-        val item = TransferItem(
-            id = idGen.getAndIncrement(),
-            name = if (jobs.size == 1) jobs[0].name else "共 ${fileJobs.size} 个文件",
-            total = totalBytes,
-            state = TransferState.RUNNING,
-        )
-        transfers = transfers + item
-
-        var finished = 0L
-        fun updateItem(
-            done: Long,
-            speed: Long,
-            state: TransferState = TransferState.RUNNING,
-            message: String = "",
-        ) {
-            // worker 线程会回调进度，统一切回主线程写 Compose 状态
-            scope.launch {
-                transfers = transfers.map {
-                    if (it.id == item.id) {
-                        it.copy(done = done, speed = speed, state = state, message = message)
-                    } else {
-                        it
-                    }
-                }
-            }
+        // 传输期间挂前台服务，退到后台也不容易被系统回收
+        appCtx?.let { com.wifibridge.app.service.TransferService.start(it) }
+        try {
+            runTransfer(jobs, srcKind)
+        } finally {
+            appCtx?.let { com.wifibridge.app.service.TransferService.stop(it) }
         }
+    }
 
+    private suspend fun runTransfer(jobs: List<TransferJob>, srcKind: PaneKind) {
+        val fileJobs = jobs.filter { !it.isDir }
         // 先建目录，避免文件写入时目标路径不存在
         for (job in jobs.filter { it.isDir }) {
             if (srcKind == PaneKind.REMOTE) {
@@ -516,10 +500,44 @@ object AppStore {
             }
         }
 
-        try {
-            for (job in fileJobs) {
-                if (engine?.isCancelled == true) throw IllegalStateException("已取消")
-                val base = finished
+        // 逐个文件传：每个文件单独一条进度，完成后才开始下一个
+        var index = 0
+        for (job in fileJobs) {
+            if (engine?.isCancelled == true) throw IllegalStateException("已取消")
+            index++
+            val item = TransferItem(
+                id = idGen.getAndIncrement(),
+                name = job.name,
+                total = job.size,
+                state = TransferState.RUNNING,
+                index = index,
+                count = fileJobs.size,
+            )
+            transfers = transfers + item
+
+            fun update(
+                done: Long,
+                speed: Long,
+                state: TransferState = TransferState.RUNNING,
+                message: String = "",
+            ) {
+                scope.launch {
+                    transfers = transfers.map {
+                        if (it.id == item.id) {
+                            it.copy(
+                                done = done,
+                                speed = speed,
+                                state = state,
+                                message = message,
+                            )
+                        } else {
+                            it
+                        }
+                    }
+                }
+            }
+
+            try {
                 if (srcKind == PaneKind.REMOTE) {
                     engine!!.downloadFile(
                         remotePath = job.srcPath,
@@ -527,23 +545,21 @@ object AppStore {
                         targetFile = File(job.destPath),
                         chunkSize = remote?.chunkSize ?: (4L * 1024 * 1024),
                         concurrency = concurrency,
-                    ) { done, _, speed -> updateItem(base + done, speed) }
+                    ) { done, _, speed -> update(done, speed) }
                 } else {
                     engine!!.uploadFile(
                         localFile = File(job.srcPath),
                         remoteTarget = job.destPath,
                         concurrency = concurrency,
-                    ) { done, _, speed -> updateItem(base + done, speed) }
+                    ) { done, _, speed -> update(done, speed) }
                 }
-                finished += job.size
-                updateItem(finished, 0)
+                update(job.size, 0, TransferState.DONE, "完成")
+            } catch (e: Exception) {
+                // 记下这个文件，重试时从断点继续
+                lastFailed = listOf(job) to srcKind
+                update(item.done, 0, TransferState.FAILED, e.message ?: "失败")
+                throw e
             }
-            updateItem(totalBytes, 0, TransferState.DONE, "完成")
-        } catch (e: Exception) {
-            // 记下这次任务，便于点「重试」时从断点继续
-            lastFailed = jobs to srcKind
-            updateItem(finished, 0, TransferState.FAILED, e.message ?: "失败")
-            throw e
         }
     }
 

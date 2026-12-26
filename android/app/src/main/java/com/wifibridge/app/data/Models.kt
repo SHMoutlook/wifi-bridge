@@ -70,6 +70,9 @@ data class TransferItem(
     val done: Long = 0,
     val speed: Long = 0,
     val state: TransferState = TransferState.QUEUED,
+    /** 当前第几个文件 / 本批共几个 */
+    val index: Int = 0,
+    val count: Int = 0,
     val message: String = "",
 ) {
     val progress: Float

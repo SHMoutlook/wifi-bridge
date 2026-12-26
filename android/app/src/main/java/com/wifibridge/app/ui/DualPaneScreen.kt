@@ -1213,35 +1213,35 @@ private fun TransferStrip() {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            // 文件名单独一行，放不下就省略，不影响下面进度
-            Text(
-                text = item.name,
-                fontSize = 10.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(3.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (isFailed) {
+                Text(
+                    text = item.name,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (item.count > 0) {
+                    Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "传输中断",
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                } else {
-                    LinearProgressIndicator(
-                        progress = { item.progress },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(3.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "${(item.progress * 100).toInt()}%",
-                        fontSize = 10.sp,
+                        text = "${item.index}/${item.count}",
+                        fontSize = 9.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = if (isFailed) {
+                    "传输中断，点重试从断点继续"
+                } else {
+                    "${(item.progress * 100).toInt()}%   " +
+                        "${sizeText(item.done)} / ${sizeText(item.total)}"
+                },
+                fontSize = 10.sp,
+                color = if (isFailed) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         Spacer(Modifier.width(6.dp))
         if (isFailed) {

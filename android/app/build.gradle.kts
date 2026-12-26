@@ -12,8 +12,8 @@ android {
         applicationId = "com.wifibridge.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 25
-        versionName = "0.6.2"
+        versionCode = 26
+        versionName = "0.6.3"
     }
 
     buildTypes {
