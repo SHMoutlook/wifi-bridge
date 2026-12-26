@@ -772,21 +772,21 @@ private fun FilePane(
     // 上一次滑到的那一行，避免同一行反复切换
     val lastSwipeRow = remember(state.kind, state.path) { arrayOfNulls<String>(1) }
 
-    fun startSwipe(entry: FileEntry) {
-        val base = state.selected
-        swipeBase = base
-        swipeAnchor = entry.path
-        lastSwipeRow[0] = entry.path
-        // 起点已选中 → 本次滑动为取消；未选中 → 为添加
-        swipeAdd = entry.path !in base
-        AppStore.active = side
-        AppStore.setSelection(
-            side,
-            if (swipeAdd) base + entry.path else base - entry.path
-        )
+    /** 单行状态反向：已选中就取消，未选中就选中 */
+    fun toggleOne(path: String) {
+        val sel = AppStore.pane(side).selected.toMutableSet()
+        if (path in sel) sel.remove(path) else sel.add(path)
+        AppStore.setSelection(side, sel)
     }
 
-    // 划过哪一行就切换哪一行（不是整段区间一起变）
+    fun startSwipe(entry: FileEntry) {
+        swipeAnchor = entry.path
+        lastSwipeRow[0] = entry.path
+        AppStore.active = side
+        // 起点行本身也反向
+        toggleOne(entry.path)
+    }
+
     fun moveSwipe(absY: Float) {
         if (swipeAnchor == null) return
         val target = rowBounds.entries
@@ -794,9 +794,8 @@ private fun FilePane(
             ?.key ?: return
         if (target == lastSwipeRow[0]) return
         lastSwipeRow[0] = target
-        val sel = AppStore.pane(side).selected.toMutableSet()
-        if (swipeAdd) sel.add(target) else sel.remove(target)
-        AppStore.setSelection(side, sel)
+        // 每一行各自反向，与起点状态无关
+        toggleOne(target)
     }
 
     fun endSwipe() {
@@ -872,9 +871,12 @@ private fun FilePane(
                         onSwipeEnd = { endSwipe() },
                         onClick = {
                             AppStore.active = side
-                            if (state.selectMode) AppStore.toggleSelect(side, entry.path)
-                            else if (entry.isDir) AppStore.open(side, entry)
-                            else AppStore.activateFile(context, side, entry)
+                            // 点击永远是打开/进入；选中只由横滑和长按产生
+                            if (entry.isDir) {
+                                AppStore.open(side, entry)
+                            } else {
+                                AppStore.activateFile(context, side, entry)
+                            }
                         },
                         onLongClick = {
                             AppStore.active = side
