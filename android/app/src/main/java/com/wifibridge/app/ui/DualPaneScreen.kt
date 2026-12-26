@@ -54,6 +54,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.Surface
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalDrawerSheet
@@ -176,11 +178,15 @@ fun DualPaneScreen(
 
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    // 0 = 菜单，1 = 设置
+    var drawerPage by remember { mutableStateOf(0) }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet {
+            ModalDrawerSheet(Modifier.width(242.dp)) {
+                if (drawerPage == 0) {
                 Spacer(Modifier.height(16.dp))
                 // 未连接时不显示设备信息，只给「连接电脑」
                 if (AppStore.remote != null) {
@@ -214,32 +220,6 @@ fun DualPaneScreen(
                         },
                     )
                 }
-
-                NavigationDrawerItem(
-                    label = {
-                        Text(
-                            if (AppStore.pane(AppStore.active).kind == PaneKind.LOCAL)
-                                "本栏切到电脑" else "本栏切到手机",
-                            fontSize = 13.sp,
-                        )
-                    },
-                    icon = {
-                        Icon(
-                            Icons.Filled.SwapHoriz,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    selected = false,
-                    onClick = {
-                        scope.launch { drawerState.close() }
-                        val cur = AppStore.pane(AppStore.active).kind
-                        AppStore.setKind(
-                            AppStore.active,
-                            if (cur == PaneKind.LOCAL) PaneKind.REMOTE else PaneKind.LOCAL,
-                        )
-                    },
-                )
 
                 NavigationDrawerItem(
                     label = { Text("刷新", fontSize = 13.sp) },
@@ -285,8 +265,12 @@ fun DualPaneScreen(
                     },
                     selected = false,
                     onClick = {
-                        scope.launch { drawerState.close() }
-                        onOpenSettings()
+                        // 先收起菜单，再换成设置页重新弹出
+                        scope.launch {
+                            drawerState.close()
+                            drawerPage = 1
+                            drawerState.open()
+                        }
                     },
                 )
 
@@ -304,6 +288,110 @@ fun DualPaneScreen(
                         onClick = {
                             scope.launch { drawerState.close() }
                             onDisconnect()
+                        },
+                    )
+                }
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 2.dp, end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = { scope.launch { drawerState.close() } }) {
+                            Icon(
+                                Icons.Filled.ArrowBack,
+                                contentDescription = "关闭",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        Text(
+                            "设置",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+
+                    DrawerSwitchRow(
+                        title = "工具球向上展开",
+                        hint = "关闭则向下；靠边自动反向",
+                        checked = AppStore.ballExpandUp,
+                        onChange = {
+                            AppStore.ballExpandUp = it
+                            AppStore.prefs.ballExpandUp = it
+                        },
+                    )
+                    DrawerSwitchRow(
+                        title = "自动检查更新",
+                        hint = "打开应用时检查并弹窗",
+                        checked = AppStore.autoCheckUpdate,
+                        onChange = {
+                            AppStore.autoCheckUpdate = it
+                            AppStore.prefs.autoCheckUpdate = it
+                        },
+                    )
+
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("并发线程", fontSize = 13.sp)
+                            Text(
+                                "传输分片并发数",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = {
+                            AppStore.applyConcurrency((AppStore.concurrency - 1).coerceAtLeast(1))
+                        }) { Text("−", fontSize = 15.sp) }
+                        Text("${AppStore.concurrency}", fontSize = 13.sp)
+                        TextButton(onClick = {
+                            AppStore.applyConcurrency((AppStore.concurrency + 1).coerceAtMost(8))
+                        }) { Text("+", fontSize = 15.sp) }
+                    }
+
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "v" + com.wifibridge.app.update.UpdateChecker.currentVersion(ctx),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                AppStore.updateMessage ?: "点右侧检查",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(
+                            onClick = { AppStore.checkUpdate(ctx, silent = false) },
+                            enabled = !AppStore.updateChecking,
+                        ) {
+                            Text(
+                                if (AppStore.updateChecking) "检查中…" else "检查更新",
+                                fontSize = 12.sp,
+                            )
+                        }
+                    }
+
+                    NavigationDrawerItem(
+                        label = { Text("更多设置", fontSize = 13.sp) },
+                        icon = {
+                            Icon(
+                                Icons.Filled.Settings,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            onOpenSettings()
                         },
                     )
                 }
@@ -844,6 +932,32 @@ private fun EntryRow(
 }
 
 /** 快捷定位：电脑侧的下载/文档/桌面，手机侧的下载/相册/文档等 */
+/** 抽屉里的开关行 */
+@Composable
+private fun DrawerSwitchRow(
+    title: String,
+    hint: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 13.sp)
+            Text(
+                hint,
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
 /** 优先显示路径结尾：能放下就完整显示，放不下就把开头换成省略号 */
 @Composable
 private fun TailEllipsisText(text: String, modifier: Modifier = Modifier) {
