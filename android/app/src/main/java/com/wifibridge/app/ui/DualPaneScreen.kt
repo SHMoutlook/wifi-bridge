@@ -7,6 +7,7 @@ import androidx.compose.animation.core.spring
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -181,6 +182,7 @@ fun DualPaneScreen(
     val ctx = LocalContext.current
     // 0 = 菜单，1 = 设置
     var drawerPage by remember { mutableStateOf(0) }
+    var sharePortText by remember { mutableStateOf(AppStore.prefs.sharePort.toString()) }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -292,14 +294,15 @@ fun DualPaneScreen(
                     )
                 }
                 } else {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
                     Row(
                         Modifier.fillMaxWidth().padding(start = 2.dp, end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(onClick = { scope.launch { drawerState.close() } }) {
+                        IconButton(onClick = { drawerPage = 0 }) {
                             Icon(
                                 Icons.Filled.ArrowBack,
-                                contentDescription = "关闭",
+                                contentDescription = "返回菜单",
                                 modifier = Modifier.size(18.dp),
                             )
                         }
@@ -379,21 +382,43 @@ fun DualPaneScreen(
                         }
                     }
 
-                    NavigationDrawerItem(
-                        label = { Text("更多设置", fontSize = 13.sp) },
-                        icon = {
-                            Icon(
-                                Icons.Filled.Settings,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("分享端口", fontSize = 13.sp)
+                            Text(
+                                "手机对外服务的端口",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                        },
-                        selected = false,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            onOpenSettings()
-                        },
-                    )
+                        }
+                        Box(Modifier.width(60.dp), contentAlignment = Alignment.CenterEnd) {
+                            BasicTextField(
+                                value = sharePortText,
+                                onValueChange = { v ->
+                                    val digits = v.filter { it.isDigit() }.take(5)
+                                    sharePortText = digits
+                                    val n = digits.toIntOrNull()
+                                    if (n != null && n in 1024..65535) {
+                                        AppStore.prefs.sharePort = n
+                                    }
+                                },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                ),
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    StoragePermissionCard()
+                    ReverseShareCard()
+                    Spacer(Modifier.height(16.dp))
+                    }
                 }
             }
         },

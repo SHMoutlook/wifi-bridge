@@ -240,7 +240,7 @@ fun ConnectScreen(onClose: () -> Unit) {
 
 /** 全盘访问权限提示卡 */
 @Composable
-private fun StoragePermissionCard() {
+fun StoragePermissionCard() {
     val context = LocalContext.current
     var granted by remember { mutableStateOf(LocalFs.hasAllFilesAccess()) }
 
@@ -287,7 +287,7 @@ fun requestAllFilesAccess(context: Context) {
 
 /** 反向共享：手机开 HTTP 服务给电脑浏览器 */
 @Composable
-private fun ReverseShareCard() {
+fun ReverseShareCard() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var running by remember { mutableStateOf(com.wifibridge.app.service.ShareService.running) }
