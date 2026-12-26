@@ -64,6 +64,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("ballExpandUp", true)
         set(value) = sp.edit().putBoolean("ballExpandUp", value).apply()
 
+    /** 上一次未完成的传输（JSON），用于下次启动时提示续传 */
+    var pendingTransfer: String?
+        get() = sp.getString("pendingTransfer", null)
+        set(value) = sp.edit().putString("pendingTransfer", value).apply()
+
     /** 松手后悬浮球自动吸附到左右边缘 */
     var ballSnap: Boolean
         get() = sp.getBoolean("ballSnap", true)

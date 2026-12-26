@@ -500,6 +500,53 @@ fun DualPaneScreen(
             TransferStrip()
         }
 
+        // 上次没传完的任务：下次打开直接提示
+        AppStore.pendingResume?.let { pending ->
+            val connected = AppStore.remote != null
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { },
+                title = { Text("上次传输未完成", fontSize = 15.sp) },
+                text = {
+                    Column {
+                        Text(
+                            "还剩 ${pending.jobs.size} 个文件（第 ${pending.index}/${pending.count} 个起）",
+                            fontSize = 12.sp,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            if (connected) {
+                                "电脑已连接，可以继续传输"
+                            } else {
+                                "电脑已断开连接，请先连接电脑再续传"
+                            },
+                            fontSize = 11.sp,
+                            color = if (connected) MaterialTheme.colorScheme.onSurfaceVariant
+                            else MaterialTheme.colorScheme.error,
+                        )
+                    }
+                },
+                confirmButton = {
+                    if (connected) {
+                        TextButton(onClick = { AppStore.resumePending() }) {
+                            Text("重传", fontSize = 13.sp)
+                        }
+                    } else {
+                        TextButton(onClick = {
+                            AppStore.clearPending()
+                            AppStore.setKind(AppStore.active, PaneKind.REMOTE)
+                        }) {
+                            Text("连接电脑", fontSize = 13.sp)
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { AppStore.clearPending() }) {
+                        Text("取消本次传输", fontSize = 13.sp)
+                    }
+                },
+            )
+        }
+
         // 可拖动的工具球
         TransferBall(
             Modifier

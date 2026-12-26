@@ -46,6 +46,13 @@ data class PaneState(
  * 全局状态与动作中枢。
  * 不依赖 ViewModel 生命周期，Activity 重建后状态仍在。
  */
+data class PendingResume(
+    val jobs: List<TransferJob>,
+    val srcKind: PaneKind,
+    val index: Int,
+    val count: Int,
+)
+
 object AppStore {
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -93,6 +100,7 @@ object AppStore {
         val p = Prefs(context.applicationContext)
         prefs = p
         appCtx = context.applicationContext
+        loadPending()
         concurrency = p.concurrency
         left = PaneState(PaneKind.LOCAL, startPath(p.leftPath))
         right = PaneState(PaneKind.LOCAL, startPath(p.rightPath))
@@ -479,6 +487,90 @@ object AppStore {
 
     private var appCtx: Context? = null
 
+    /** 有值时界面弹「上次传输未完成」对话框 */
+    var pendingResume by mutableStateOf<PendingResume?>(null)
+
+    /** 把未完成的任务写到磁盘：进程被杀也能在下次启动恢复 */
+    private fun writePending(jobs: List<TransferJob>, srcKind: PaneKind, index: Int, count: Int) {
+        if (jobs.isEmpty()) {
+            clearPending()
+            return
+        }
+        try {
+            val arr = org.json.JSONArray()
+            for (j in jobs) {
+                val o = org.json.JSONObject()
+                o.put("src", j.srcPath)
+                o.put("dest", j.destPath)
+                o.put("dir", j.isDir)
+                o.put("size", j.size)
+                o.put("name", j.name)
+                arr.put(o)
+            }
+            val root = org.json.JSONObject()
+            root.put("jobs", arr)
+            root.put("remote", srcKind == PaneKind.REMOTE)
+            root.put("index", index)
+            root.put("count", count)
+            prefs.pendingTransfer = root.toString()
+            pendingResume = PendingResume(jobs, srcKind, index, count)
+        } catch (e: Exception) {
+            // 存不下就不存，不影响本次传输
+        }
+    }
+
+    private fun loadPending() {
+        val raw = prefs.pendingTransfer ?: return
+        try {
+            val root = org.json.JSONObject(raw)
+            val arr = root.optJSONArray("jobs")
+            if (arr == null || arr.length() == 0) {
+                clearPending()
+                return
+            }
+            val jobs = ArrayList<TransferJob>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                jobs.add(
+                    TransferJob(
+                        srcPath = o.getString("src"),
+                        destPath = o.getString("dest"),
+                        isDir = o.optBoolean("dir"),
+                        size = o.optLong("size"),
+                        name = o.optString("name"),
+                    )
+                )
+            }
+            pendingResume = PendingResume(
+                jobs = jobs,
+                srcKind = if (root.optBoolean("remote")) PaneKind.REMOTE else PaneKind.LOCAL,
+                index = root.optInt("index", 1),
+                count = root.optInt("count", jobs.size),
+            )
+        } catch (e: Exception) {
+            clearPending()
+        }
+    }
+
+    fun clearPending() {
+        prefs.pendingTransfer = null
+        pendingResume = null
+    }
+
+    /** 用户点「重传」：从断点继续 */
+    fun resumePending() {
+        val p = pendingResume ?: return
+        clearPending()
+        appCtx?.let { com.wifibridge.app.service.TransferService.start(it) }
+        scope.launch {
+            try {
+                runTransfer(p.jobs, p.srcKind)
+            } catch (e: Exception) {
+                // 不向外抛，避免崩溃
+            }
+        }
+    }
+
     private suspend fun executeJobs(jobs: List<TransferJob>, srcKind: PaneKind) {
         // 传输期间挂前台服务，退到后台也不容易被系统回收
         appCtx?.let { com.wifibridge.app.service.TransferService.start(it) }
@@ -491,6 +583,8 @@ object AppStore {
 
     private suspend fun runTransfer(jobs: List<TransferJob>, srcKind: PaneKind) {
         val fileJobs = jobs.filter { !it.isDir }
+        // 先把整批任务落盘：进程被系统清掉也能在下次启动恢复
+        writePending(fileJobs, srcKind, 1, fileJobs.size)
         // 先建目录，避免文件写入时目标路径不存在
         for (job in jobs.filter { it.isDir }) {
             if (srcKind == PaneKind.REMOTE) {
@@ -505,6 +599,8 @@ object AppStore {
         for (job in fileJobs) {
             if (engine?.isCancelled == true) throw IllegalStateException("已取消")
             index++
+            // 每开始一个文件就更新剩余清单，已完成的不再重复
+            writePending(fileJobs.drop(index - 1), srcKind, index, fileJobs.size)
             val item = TransferItem(
                 id = idGen.getAndIncrement(),
                 name = job.name,
@@ -562,6 +658,8 @@ object AppStore {
                 break
             }
         }
+        // 整批都成功，清掉待续传记录
+        clearPending()
     }
 
     /** 重试上一次失败的传输：分片已完成的会跳过，等于断点续传 */
