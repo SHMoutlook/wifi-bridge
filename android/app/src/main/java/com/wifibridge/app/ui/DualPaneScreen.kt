@@ -89,7 +89,9 @@ import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
@@ -1054,10 +1056,41 @@ private fun TransferBall(
     )
     val hasSel = AppStore.pane(AppStore.active).selected.isNotEmpty()
 
+    val active = AppStore.active
+    val sel = AppStore.pane(active).selected
+    val paneNow = AppStore.pane(active)
+    val allSel = paneNow.entries.isNotEmpty() && sel.size == paneNow.entries.size
+    val selLabel = if (allSel) "取消全选" else "全选"
+
+    val actions = ArrayList<Triple<ImageVector, String, () -> Unit>>()
+    actions.add(Triple(Icons.Filled.DriveFileMove, "移动") { AppStore.moveToOther(active) })
+    actions.add(Triple(Icons.Filled.ContentCopy, "复制") { AppStore.copyToOther(active) })
+    actions.add(Triple(Icons.Filled.Delete, "删除") { onDelete() })
+    if (sel.size == 1) {
+        actions.add(Triple(Icons.Filled.Edit, "重命名") { onRename() })
+    }
+    actions.add(
+        Triple(Icons.Filled.Checklist, selLabel) {
+            if (allSel) AppStore.setSelection(active, emptySet())
+            else AppStore.selectAll(active)
+        }
+    )
+
+    // 展开方向：按设置首选，若该方向空间不够就自动反向
+    var ballTopPx by remember { mutableStateOf(0f) }
+    val density = LocalDensity.current
+    val screenHpx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
+    val ballPx = with(density) { 46.dp.toPx() }
+    val needPx = with(density) { (actions.size * 50 + 60).dp.toPx() }
+    val spaceUp = ballTopPx
+    val spaceDown = screenHpx - (ballTopPx + ballPx)
+    val up = if (AppStore.ballExpandUp) spaceUp >= needPx else spaceDown < needPx
+
     Box(modifier.offset { IntOffset(offset.x.roundToInt(), offset.y.roundToInt()) }) {
         Box(
             Modifier
                 .size(46.dp)
+                .onGloballyPositioned { ballTopPx = it.boundsInWindow().top }
                 .clip(CircleShape)
                 .background(
                     if (hasSel) MaterialTheme.colorScheme.primary
@@ -1099,54 +1132,25 @@ private fun TransferBall(
                 modifier = Modifier.size(20.dp),
             )
         }
-        // 工具钮从球里向上依次长出，离球由近到远
+        // 按钮从球里依次长出；方向由 up 决定
+        val dir = if (up) -1f else 1f
         if (progress > 0.01f) {
             val rise = progress
             val scale = 0.45f + 0.55f * progress
-            val active = AppStore.active
-            val sel = AppStore.pane(active).selected
-
-            val actions = ArrayList<Triple<ImageVector, String, () -> Unit>>()
-            actions.add(
-                Triple(Icons.Filled.DriveFileMove, "移动") { AppStore.moveToOther(active) }
-            )
-            actions.add(
-                Triple(Icons.Filled.ContentCopy, "复制") { AppStore.copyToOther(active) }
-            )
-            actions.add(Triple(Icons.Filled.Delete, "删除") { onDelete() })
-            if (sel.size == 1) {
-                actions.add(Triple(Icons.Filled.Edit, "重命名") { onRename() })
-            }
-            val paneNow = AppStore.pane(active)
-            val allSel = paneNow.entries.isNotEmpty() && sel.size == paneNow.entries.size
-            val selLabel = if (allSel) "取消全选" else "全选"
-
-            actions.add(
-                Triple(Icons.Filled.Checklist, selLabel) {
-                    if (allSel) AppStore.setSelection(active, emptySet())
-                    else AppStore.selectAll(active)
-                }
-            )
-
             actions.forEachIndexed { index, item ->
                 Box(
                     Modifier
                         .align(Alignment.TopCenter)
-                        .offset(y = (-54f - 50f * index).dp * rise)
+                        .offset(y = ((54f + 50f * index) * dir).dp * rise)
                         .graphicsLayer {
                             alpha = progress
                             scaleX = scale
                             scaleY = scale
                         },
                 ) {
-                    if (item.second == "全选" || item.second == "取消全选") {
-                        RoundAction(
-                            item.second,
-                            onClick = {
-                                expanded = false
-                                item.third()
-                            },
-                        ) {
+                    if (item.second == selLabel) {
+                        // 全选是开关：点完保持展开，图标在方框/对勾之间切换
+                        RoundAction(item.second, onClick = { item.third() }) {
                             ChecklistIcon(checked = allSel)
                         }
                     } else {

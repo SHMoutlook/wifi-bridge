@@ -58,4 +58,9 @@ class Prefs(context: Context) {
     var autoCheckUpdate: Boolean
         get() = sp.getBoolean("autoCheckUpdate", true)
         set(value) = sp.edit().putBoolean("autoCheckUpdate", value).apply()
+
+    /** 工具球默认向上展开（空间不够时自动反向） */
+    var ballExpandUp: Boolean
+        get() = sp.getBoolean("ballExpandUp", true)
+        set(value) = sp.edit().putBoolean("ballExpandUp", value).apply()
 }

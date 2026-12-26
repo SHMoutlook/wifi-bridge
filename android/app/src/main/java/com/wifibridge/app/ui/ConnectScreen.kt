@@ -454,6 +454,24 @@ fun SettingsDialog(onDismiss: () -> Unit) {
                 Spacer(Modifier.height(14.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
+                        Text("工具球向上展开", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            "关闭则向下展开；靠边时自动反向",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = AppStore.ballExpandUp,
+                        onCheckedChange = {
+                            AppStore.ballExpandUp = it
+                            AppStore.prefs.ballExpandUp = it
+                        },
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
                         Text("自动检查更新", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         Text(
                             "打开应用时检查，有新版就弹窗提示",
