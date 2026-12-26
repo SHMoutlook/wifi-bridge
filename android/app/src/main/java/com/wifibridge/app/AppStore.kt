@@ -558,7 +558,8 @@ object AppStore {
                 // 记下这个文件，重试时从断点继续
                 lastFailed = listOf(job) to srcKind
                 update(item.done, 0, TransferState.FAILED, e.message ?: "失败")
-                throw e
+                // 不再向外抛：抛出去会变成未捕获异常，直接把应用崩掉
+                break
             }
         }
     }
@@ -568,7 +569,13 @@ object AppStore {
         val pending = lastFailed ?: return
         lastFailed = null
         transfers = transfers.filterNot { it.state == TransferState.FAILED }
-        scope.launch { executeJobs(pending.first, pending.second) }
+        scope.launch {
+            try {
+                executeJobs(pending.first, pending.second)
+            } catch (e: Exception) {
+                // 兜底：任何异常都不能让应用崩溃
+            }
+        }
     }
 
     fun cancelTransfer() {

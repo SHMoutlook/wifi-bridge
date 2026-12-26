@@ -409,7 +409,7 @@ namespace WiFiBridge
             string dir = ChunkDir(uploadId);
             Directory.CreateDirectory(dir);
 
-            List<int> received = ReceivedChunks(dir);
+            List<int> received = FilterChunks(dir, ReceivedChunks(dir), size, (int)cfg.ChunkSize);
             int totalChunks = (int)Math.Max(1, (size + cfg.ChunkSize - 1) / cfg.ChunkSize);
 
             StringBuilder sb = new StringBuilder(512);
@@ -505,7 +505,7 @@ namespace WiFiBridge
 
             string dir = ChunkDir(uploadId);
             int totalChunks = (int)Math.Max(1, (size + cfg.ChunkSize - 1) / cfg.ChunkSize);
-            List<int> received = ReceivedChunks(dir);
+            List<int> received = FilterChunks(dir, ReceivedChunks(dir), size, (int)cfg.ChunkSize);
 
             List<int> missing = new List<int>();
             for (int i = 0; i < totalChunks; i++)
@@ -549,6 +549,8 @@ namespace WiFiBridge
                 if (size > 0 && actual != size)
                 {
                     File.Delete(tmpTarget);
+                    // 分片残留本身有问题（客户端会重传完整文件），一并清掉避免下次继续失败
+                    try { Directory.Delete(dir, true); } catch (Exception) { }
                     Response.Error(s, 500, "合并后大小不符: 期望 " + size + " 实际 " + actual);
                     return;
                 }
@@ -631,6 +633,26 @@ namespace WiFiBridge
                 foreach (byte b in hash) sb.Append(b.ToString("x2", CultureInfo.InvariantCulture));
                 return sb.ToString().Substring(0, 16);
             }
+        }
+
+        /// <summary>只保留大小正确的分片：中断留下的残片会被删除并视为未收到</summary>
+        private static List<int> FilterChunks(string dir, List<int> list, long size, int chunkSize)
+        {
+            if (size <= 0 || chunkSize <= 0) return list;
+            int total = (int)Math.Max(1, (size + chunkSize - 1) / chunkSize);
+            List<int> ok = new List<int>();
+            foreach (int i in list)
+            {
+                string p = Path.Combine(dir, i.ToString(CultureInfo.InvariantCulture) + ".part");
+                long expect = (i == total - 1) ? size - (long)chunkSize * (total - 1) : chunkSize;
+                try
+                {
+                    if (File.Exists(p) && new FileInfo(p).Length == expect) ok.Add(i);
+                    else if (File.Exists(p)) File.Delete(p);
+                }
+                catch (Exception) { }
+            }
+            return ok;
         }
 
         private static List<int> ReceivedChunks(string dir)
