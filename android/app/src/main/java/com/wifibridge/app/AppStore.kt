@@ -98,6 +98,7 @@ object AppStore {
         browsing = true
         autoCheckUpdate = p.autoCheckUpdate
         ballExpandUp = p.ballExpandUp
+        ballSnap = p.ballSnap
         refresh(Side.LEFT)
         refresh(Side.RIGHT)
         // 能连就自动连上次那台电脑，不用再手动点
@@ -670,6 +671,7 @@ object AppStore {
     /** silent=true 时不打扰用户（启动时后台检查），false 时把结果反馈到界面 */
     var autoCheckUpdate by mutableStateOf(true)
     var ballExpandUp by mutableStateOf(true)
+    var ballSnap by mutableStateOf(true)
     var updateDialog by mutableStateOf(false)
 
     fun checkUpdate(context: Context, silent: Boolean = true) {

@@ -63,4 +63,9 @@ class Prefs(context: Context) {
     var ballExpandUp: Boolean
         get() = sp.getBoolean("ballExpandUp", true)
         set(value) = sp.edit().putBoolean("ballExpandUp", value).apply()
+
+    /** 松手后悬浮球自动吸附到左右边缘 */
+    var ballSnap: Boolean
+        get() = sp.getBoolean("ballSnap", true)
+        set(value) = sp.edit().putBoolean("ballSnap", value).apply()
 }

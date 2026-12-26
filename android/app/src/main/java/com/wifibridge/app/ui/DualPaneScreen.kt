@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
@@ -327,6 +328,15 @@ fun DualPaneScreen(
                         onChange = {
                             AppStore.autoCheckUpdate = it
                             AppStore.prefs.autoCheckUpdate = it
+                        },
+                    )
+                    DrawerSwitchRow(
+                        title = "悬浮球贴边吸附",
+                        hint = "松手后自动贴到左右边缘",
+                        checked = AppStore.ballSnap,
+                        onChange = {
+                            AppStore.ballSnap = it
+                            AppStore.prefs.ballSnap = it
                         },
                     )
 
@@ -941,6 +951,10 @@ fun StorageRequiredScreen() {
         Button(onClick = { requestAllFilesAccess(context) }) {
             Text("去授权", fontSize = 13.sp)
         }
+        Spacer(Modifier.height(10.dp))
+        TextButton(onClick = {
+            (context as? android.app.Activity)?.finishAffinity()
+        }) { Text("退出应用", fontSize = 12.sp) }
     }
 }
 
@@ -1321,7 +1335,7 @@ private fun RoundAction(
         Modifier
             .size(40.dp)
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surface)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -1370,14 +1384,9 @@ private fun TransferBall(
     onNewFolder: () -> Unit = {},
 ) {
     // 从上次停的位置继续
-    var offset by remember {
-        mutableStateOf(
-            Offset(
-                AppStore.ballX.coerceIn(-900f, 900f),
-                AppStore.ballY.coerceIn(-1200f, 1200f),
-            )
-        )
-    }
+    val ballScope = rememberCoroutineScope()
+    val offsetX = remember { Animatable(AppStore.ballX.coerceIn(-900f, 900f)) }
+    val offsetY = remember { Animatable(AppStore.ballY.coerceIn(-1200f, 1200f)) }
     var expanded by remember { mutableStateOf(false) }
     // 展开进度：0 = 收在球里，1 = 完全升起
     val progress by animateFloatAsState(
@@ -1412,13 +1421,15 @@ private fun TransferBall(
     var ballTopPx by remember { mutableStateOf(0f) }
     val density = LocalDensity.current
     val screenHpx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
+    val screenWpx2 = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
+    val edgePadPx = with(density) { 14.dp.toPx() }
     val ballPx = with(density) { 46.dp.toPx() }
     val needPx = with(density) { (actions.size * 50 + 60).dp.toPx() }
     val spaceUp = ballTopPx
     val spaceDown = screenHpx - (ballTopPx + ballPx)
     val up = if (AppStore.ballExpandUp) spaceUp >= needPx else spaceDown < needPx
 
-    Box(modifier.offset { IntOffset(offset.x.roundToInt(), offset.y.roundToInt()) }) {
+    Box(modifier.offset { IntOffset(offsetX.value.roundToInt(), offsetY.value.roundToInt()) }) {
         Box(
             Modifier
                 .size(46.dp)
@@ -1441,13 +1452,32 @@ private fun TransferBall(
                                 val delta = change.positionChange()
                                 moved += delta.getDistance()
                                 if (moved > slop) {
-                                    offset += delta
+                                    ballScope.launch { offsetX.snapTo(offsetX.value + delta.x) }
+                                    ballScope.launch { offsetY.snapTo(offsetY.value + delta.y) }
                                     change.consume()
                                 }
                             } else {
                                 // 轻点：展开/收起工具组（不看选择状态，全选也能直接用）
                                 if (moved <= slop) expanded = !expanded
-                                AppStore.saveBall(offset.x, offset.y)
+                                if (AppStore.ballSnap && moved > slop) {
+                                    // 松手后吸附到较近的一侧
+                                    val baseLeft = screenWpx2 - edgePadPx - ballPx
+                                    val centerX = baseLeft + offsetX.value + ballPx / 2f
+                                    val target =
+                                        if (centerX < screenWpx2 / 2f) edgePadPx - baseLeft else 0f
+                                    ballScope.launch {
+                                        offsetX.animateTo(
+                                            target,
+                                            spring(
+                                                dampingRatio = 0.62f,
+                                                stiffness = Spring.StiffnessMediumLow,
+                                            ),
+                                        )
+                                        AppStore.saveBall(offsetX.value, offsetY.value)
+                                    }
+                                } else {
+                                    AppStore.saveBall(offsetX.value, offsetY.value)
+                                }
                                 change.consume()
                                 break
                             }
