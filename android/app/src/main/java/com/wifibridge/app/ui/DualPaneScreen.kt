@@ -57,6 +57,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material3.Button
 import androidx.compose.material3.Surface
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalDrawerSheet
@@ -112,6 +113,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -182,7 +184,6 @@ fun DualPaneScreen(
     val ctx = LocalContext.current
     // 0 = 菜单，1 = 设置
     var drawerPage by remember { mutableStateOf(0) }
-    var sharePortText by remember { mutableStateOf(AppStore.prefs.sharePort.toString()) }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -204,24 +205,29 @@ fun DualPaneScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Spacer(Modifier.height(8.dp))
-                } else {
-                    NavigationDrawerItem(
-                        label = { Text("连接电脑", fontSize = 13.sp) },
-                        icon = {
-                            Icon(
-                                Icons.Filled.Phone,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        },
-                        selected = false,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            AppStore.setKind(AppStore.active, PaneKind.REMOTE)
-                        },
-                    )
                 }
+                NavigationDrawerItem(
+                    label = {
+                        Text(
+                            if (AppStore.remote != null) "断开电脑" else "连接电脑",
+                            fontSize = 13.sp,
+                        )
+                    },
+                    icon = {
+                        Icon(
+                            if (AppStore.remote != null) Icons.Filled.Close
+                            else Icons.Filled.Phone,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    selected = false,
+                    onClick = {
+                        scope.launch { drawerState.close() }
+                        if (AppStore.remote != null) onDisconnect()
+                        else AppStore.setKind(AppStore.active, PaneKind.REMOTE)
+                    },
+                )
 
                 NavigationDrawerItem(
                     label = { Text("刷新", fontSize = 13.sp) },
@@ -276,30 +282,20 @@ fun DualPaneScreen(
                     },
                 )
 
-                if (AppStore.remote != null) {
-                    NavigationDrawerItem(
-                        label = { Text("断开电脑", fontSize = 13.sp) },
-                        icon = {
-                            Icon(
-                                Icons.Filled.Close,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        },
-                        selected = false,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            onDisconnect()
-                        },
-                    )
-                }
                 } else {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                     Row(
                         Modifier.fillMaxWidth().padding(start = 2.dp, end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(onClick = { drawerPage = 0 }) {
+                        IconButton(onClick = {
+                            // 和进设置时一样：先收回再弹出菜单页
+                            scope.launch {
+                                drawerState.close()
+                                drawerPage = 0
+                                drawerState.open()
+                            }
+                        }) {
                             Icon(
                                 Icons.Filled.ArrowBack,
                                 contentDescription = "返回菜单",
@@ -382,41 +378,6 @@ fun DualPaneScreen(
                         }
                     }
 
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("分享端口", fontSize = 13.sp)
-                            Text(
-                                "手机对外服务的端口",
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Box(Modifier.width(60.dp), contentAlignment = Alignment.CenterEnd) {
-                            BasicTextField(
-                                value = sharePortText,
-                                onValueChange = { v ->
-                                    val digits = v.filter { it.isDigit() }.take(5)
-                                    sharePortText = digits
-                                    val n = digits.toIntOrNull()
-                                    if (n != null && n in 1024..65535) {
-                                        AppStore.prefs.sharePort = n
-                                    }
-                                },
-                                singleLine = true,
-                                textStyle = TextStyle(
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                ),
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-                    StoragePermissionCard()
-                    ReverseShareCard()
                     Spacer(Modifier.height(16.dp))
                     }
                 }
@@ -957,6 +918,32 @@ private fun EntryRow(
 }
 
 /** 快捷定位：电脑侧的下载/文档/桌面，手机侧的下载/相册/文档等 */
+/** 没有存储权限时的强制授权页：不给权限就没法用文件管理器 */
+@Composable
+fun StorageRequiredScreen() {
+    val context = LocalContext.current
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(30.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("需要所有文件访问权限", fontSize = 17.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "本应用是文件管理器，没有这个权限无法读取任何文件。\n授权后返回应用即可使用。",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(22.dp))
+        Button(onClick = { requestAllFilesAccess(context) }) {
+            Text("去授权", fontSize = 13.sp)
+        }
+    }
+}
+
 /** 抽屉里的开关行 */
 @Composable
 private fun DrawerSwitchRow(
