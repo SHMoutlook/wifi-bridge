@@ -1198,33 +1198,69 @@ private fun UpdateBar() {
 private fun TransferStrip() {
     val running = AppStore.transfers.lastOrNull {
         it.state == TransferState.RUNNING || it.state == TransferState.QUEUED
-    } ?: return
+    }
+    val failed = if (running == null) {
+        AppStore.transfers.lastOrNull { it.state == TransferState.FAILED }
+    } else null
+    val item = running ?: failed ?: return
+    val isFailed = item.state == TransferState.FAILED
+
     Row(
         Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
+            // 文件名单独一行，放不下就省略，不影响下面进度
             Text(
-                text = "${running.name}  ${sizeText(running.done)} / ${sizeText(running.total)}",
-                fontSize = 11.sp,
+                text = item.name,
+                fontSize = 10.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            LinearProgressIndicator(
-                progress = { running.progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .padding(top = 3.dp),
+            Spacer(Modifier.height(3.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isFailed) {
+                    Text(
+                        text = "传输中断",
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        progress = { item.progress },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(3.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "${(item.progress * 100).toInt()}%",
+                        fontSize = 10.sp,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.width(6.dp))
+        if (isFailed) {
+            TextButton(onClick = { AppStore.retryFailedTransfers() }) {
+                Text("重试", fontSize = 11.sp)
+            }
+        } else {
+            Text(
+                speedText(item.speed),
+                fontSize = 9.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Spacer(Modifier.width(8.dp))
-        Text(speedText(running.speed), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        IconButton(onClick = { AppStore.cancelTransfer() }, modifier = Modifier.size(28.dp)) {
-            Icon(Icons.Filled.Close, contentDescription = "取消", modifier = Modifier.size(16.dp))
+        IconButton(onClick = { AppStore.cancelTransfer() }, modifier = Modifier.size(26.dp)) {
+            Icon(
+                Icons.Filled.Close,
+                contentDescription = "取消",
+                modifier = Modifier.size(15.dp),
+            )
         }
     }
 }

@@ -474,6 +474,8 @@ object AppStore {
         }
     }
 
+    private var lastFailed: Pair<List<TransferJob>, PaneKind>? = null
+
     private suspend fun executeJobs(jobs: List<TransferJob>, srcKind: PaneKind) {
         val fileJobs = jobs.filter { !it.isDir }
         val totalBytes = fileJobs.sumOf { it.size }
@@ -538,9 +540,19 @@ object AppStore {
             }
             updateItem(totalBytes, 0, TransferState.DONE, "完成")
         } catch (e: Exception) {
+            // 记下这次任务，便于点「重试」时从断点继续
+            lastFailed = jobs to srcKind
             updateItem(finished, 0, TransferState.FAILED, e.message ?: "失败")
             throw e
         }
+    }
+
+    /** 重试上一次失败的传输：分片已完成的会跳过，等于断点续传 */
+    fun retryFailedTransfers() {
+        val pending = lastFailed ?: return
+        lastFailed = null
+        transfers = transfers.filterNot { it.state == TransferState.FAILED }
+        scope.launch { executeJobs(pending.first, pending.second) }
     }
 
     fun cancelTransfer() {
